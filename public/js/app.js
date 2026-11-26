@@ -769,7 +769,6 @@
       title: current.assignment ? current.assignment.title || '' : '',
       courseCode: current.course ? current.course.courseCode : 'CU',
       roll: el.rollNumber ? el.rollNumber.value.trim() : '',
-      reason: 'Kiosk codes cost money, so they are tied to your DDB balance.',
       validate: function () {
         if (!current.course) return 'Pick a course first.';
         if (el.rollNumber && !el.rollNumber.value.trim()) return 'Enter your roll number first.';

@@ -30,13 +30,13 @@ binding = "COVERS_BUCKET"
 bucket_name = "labddb-covers"
 preview_bucket_name = "labddb-covers-preview"
 
-# The reconciler. This is what turns a hold into a charge, so it is not optional
-# infrastructure — it is the mechanism behind "you are only charged if it printed".
-#
-# Every minute: read UprintBD's print history, settle jobs whose filename shows up
-# as Completed, and release holds whose OTP lapsed unused (deleting the UprintBD
-# record first). /api/print also reconciles inline when the last run looks stale,
-# so a cron outage delays settlement rather than freezing anyone's balance.
+# The reconciler. Since v2.1.0 this no longer moves money — UprintBD charges the
+# student's own account the moment the job is submitted. What it still does is
+# close the loop on status: every minute it walks the open jobs, groups them by
+# student, reads *that student's own* UprintBD print history, and marks each job
+# printed or expired. /api/print also reconciles inline when the last run looks
+# stale, so a cron outage delays the "printed" label rather than costing anyone
+# anything.
 [triggers]
 crons = ["* * * * *"]
 
@@ -44,8 +44,10 @@ crons = ["* * * * *"]
 # Secrets — set with `wrangler secret put NAME`, never in this file.
 # This file is committed; anything below would be committed with it.
 #
-#   wrangler secret put UPRINT_EMAIL              institutional UprintBD login
-#   wrangler secret put UPRINT_PASSWORD
+#   wrangler secret put UPRINT_CRED_KEY           REQUIRED. 32 bytes, base64 or hex.
+#                                                 Seals every student's UprintBD
+#                                                 credentials (AES-256-GCM).
+#                                                 node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 #   wrangler secret put FIREBASE_API_KEY          LabDDB-Pro web API key (ID-token verification)
 #   wrangler secret put LABDDB_PROJECT_ID         e.g. labddb-pro
 #   wrangler secret put LABDDB_DATABASE_URL       https://labddb-pro-default-rtdb.firebaseio.com
@@ -53,11 +55,26 @@ crons = ["* * * * *"]
 #   wrangler secret put LDDB_DEMO_SERVICE_ACCOUNT lddb-demo service-account JSON, for coverAdmin custom tokens
 #   wrangler secret put ADMIN_EMAIL               project admin (defaults to htmlwithkhalid@gmail.com)
 #
+# OPTIONAL, and normally absent in v2.1.0:
+#
+#   wrangler secret put UPRINT_EMAIL              institutional UprintBD login —
+#   wrangler secret put UPRINT_PASSWORD           admin tooling only
+#
+# Students connect their own UprintBD accounts, and the print path holds no
+# reference to the institutional session. Set these two only for the operator's
+# own account tooling (GET /api/admin/uprint) or to finish migrating v2.0.0 jobs.
+# To remove them after upgrading:  wrangler secret delete UPRINT_PASSWORD
+# — and rotate that password at UprintBD afterwards.
+#
+# UPRINT_CRED_KEY is the one that matters most now. It decrypts every student's
+# stored UprintBD password. Rotating it invalidates all stored connections, which
+# is a safe (if noisy) recovery: students reconnect from Settings.
+#
 # The two service-account JSON keys are full admin credentials for their
 # databases: they bypass the security rules in firebase/*.rules.json, which is
-# exactly why every money path lives on this side of the wire. Treat them like
-# the UprintBD password. If either leaks, revoke the key in
-# Google Cloud console -> IAM -> Service accounts -> Keys and put a new one.
+# exactly why every privileged path lives on this side of the wire. If either
+# leaks, revoke the key in Google Cloud console -> IAM -> Service accounts ->
+# Keys and put a new one.
 #
 # Free vs paid: RSA-signing a service-account JWT and base64-decoding an uploaded
 # PDF in the same request is tight against the free tier's 10 ms CPU limit. The

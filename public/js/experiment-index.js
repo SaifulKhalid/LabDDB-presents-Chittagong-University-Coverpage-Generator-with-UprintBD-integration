@@ -516,7 +516,6 @@
       title: 'Lab Report Index Table',
       courseCode: code,
       roll: '',
-      reason: 'Kiosk codes cost money, so they are tied to your DDB balance.',
       validate: function () {
         if (!currentCourse) return 'Pick a course first.';
         return null;

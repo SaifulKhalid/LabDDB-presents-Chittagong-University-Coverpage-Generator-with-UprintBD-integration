@@ -9,7 +9,7 @@
 
 const assert = require('assert');
 const { reconcile, acquireLock, releaseLock, normName } = require('../lib/services/reconcile-service.js');
-const ledger = require('../lib/ledger.js');
+const { WalletService } = require('../lib/services/wallet-service.js');
 
 // Mock RTDB with ETag CAS support (derived from FakeRtdb pattern)
 class MockRtdb {
@@ -140,7 +140,7 @@ async function test(name, fn) {
   await test('Empty openJobs finishes cleanly and writes lastReconcileAt', async () => {
     const rtdb = new MockRtdb();
     const session = new MockSession();
-    const ctx = { rtdb, session, env: {} };
+    const ctx = { rtdb, legacyInstitutionalSession: session, walletService: new WalletService(rtdb), env: {} };
 
     const summary = await reconcile(ctx);
     assert.strictEqual(summary.openJobs, 0);
@@ -149,13 +149,13 @@ async function test(name, fn) {
 
     const state = await rtdb.get('admin/uprint');
     assert.ok(state && state.lastReconcileAt);
-    assert.strictEqual(state.accountBalance, 50);
+    assert.strictEqual(state.accountBalance, undefined);
   });
 
   await test('INV-1: Completed history row settles print job, charges balance, clears reservation', async () => {
     const rtdb = new MockRtdb();
     const session = new MockSession();
-    const ctx = { rtdb, session, env: {} };
+    const ctx = { rtdb, legacyInstitutionalSession: session, walletService: new WalletService(rtdb), env: {} };
 
     // Setup initial student wallet: 20 balance, 3 reserved (from hold)
     await rtdb.put('wallets/user1', { balance: 20, reserved: 3, applied: { hold_job101: Date.now() } });
@@ -212,7 +212,7 @@ async function test(name, fn) {
   await test('INV-6: Expired unused code deleted at UprintBD FIRST before hold release', async () => {
     const rtdb = new MockRtdb();
     const session = new MockSession();
-    const ctx = { rtdb, session, env: {} };
+    const ctx = { rtdb, legacyInstitutionalSession: session, walletService: new WalletService(rtdb), env: {} };
 
     await rtdb.put('wallets/user2', { balance: 10, reserved: 3, applied: { hold_job202: Date.now() } });
     await rtdb.put('jobs/user2/job202', {
@@ -253,7 +253,7 @@ async function test(name, fn) {
     const rtdb = new MockRtdb();
     const session = new MockSession();
     session.failDelete = true;
-    const ctx = { rtdb, session, env: {} };
+    const ctx = { rtdb, legacyInstitutionalSession: session, walletService: new WalletService(rtdb), env: {} };
 
     await rtdb.put('wallets/user3', { balance: 10, reserved: 3, applied: { hold_job303: Date.now() } });
     await rtdb.put('openJobs/job303', {
@@ -279,7 +279,7 @@ async function test(name, fn) {
     const rtdb = new MockRtdb();
     const session = new MockSession();
     session.failHistory = true;
-    const ctx = { rtdb, session, env: {} };
+    const ctx = { rtdb, legacyInstitutionalSession: session, walletService: new WalletService(rtdb), env: {} };
 
     await rtdb.put('wallets/user4', { balance: 10, reserved: 3 });
     await rtdb.put('openJobs/job404', {
@@ -299,29 +299,31 @@ async function test(name, fn) {
     assert.strictEqual(wallet.reserved, 3, 'Holds must stay untouched on history failure');
   });
 
-  await test('INV-17: Completed prints missing from printIndex recorded in unmatched leak detector', async () => {
+  await test('Personal jobs use their owner’s history and leave the LabDDB wallet alone', async () => {
     const rtdb = new MockRtdb();
-    const session = new MockSession();
-    const ctx = { rtdb, session, env: {} };
-
-    session.historyRows = [
-      {
-        dateTime: '2026-09-03 01:15',
-        filename: 'mystery_untracked_document.pdf',
-        status: 'Completed',
-        cost: 2.0,
-      },
+    const adapter = new MockSession();
+    adapter.email = 'owner@example.test';
+    const ctx = {
+      rtdb, env: {},
+      uprintAccountService: { get: async () => ({ connected: true, email: adapter.email }) },
+      uprintSessionPool: { run: async (uid, task) => {
+        assert.strictEqual(uid, 'student');
+        return task(adapter);
+      } },
+    };
+    await rtdb.put('openJobs/personal', {
+      uid: 'student', uprintEmail: adapter.email, fundingModel: 'USER_OWNED_UPRINT',
+      filename: 'cover.pdf', recordId: '8976', createdAt: Date.now(),
+    });
+    adapter.historyRows = [
+      { filename: 'unrelated.pdf', status: 'Completed', cost: 2 },
+      { filename: 'cover.pdf', status: 'Completed', cost: 2 },
     ];
-
-    // Dummy open job to trigger history processing
-    await rtdb.put('openJobs/dummy', { id: 'dummy', filename: 'dummy.pdf', expiresAt: Date.now() + 100000 });
-
     const summary = await reconcile(ctx);
-    assert.strictEqual(summary.unmatched, 1);
-
-    const unmatched = await rtdb.get('admin/uprint/unmatched/mystery_untracked_document_pdf');
-    assert.ok(unmatched);
-    assert.strictEqual(unmatched.cost, 2.0);
+    assert.strictEqual(summary.settled, 1);
+    assert.strictEqual((await rtdb.get('jobs/student/personal')).status, 'printed');
+    assert.ok(!await rtdb.get('wallets/student'));
+    assert.ok(!await rtdb.get('admin/uprint/unmatched'));
   });
 
   console.log('\n------------------------------------------------------------');

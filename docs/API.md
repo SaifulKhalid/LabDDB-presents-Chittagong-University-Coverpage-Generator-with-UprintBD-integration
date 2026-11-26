@@ -106,10 +106,20 @@ cannot be topped up.
 `available = balance − reserved`, and it is the only number worth showing a student: it is
 what they can still spend. The header chip renders it.
 
+## Personal UPrint account
+
+These routes require a LabDDB ID token. The server selects the account by its verified UID.
+
+| Request | Result |
+|---|---|
+| `POST /api/uprint/connect` with `{email,password}` | Verifies the login, saves the encrypted connection and returns the account email and balance |
+| `GET /api/uprint/account` | Returns connection status and the last observed balance |
+| `POST /api/uprint/refresh` | Reads the connected account's live balance |
+| `DELETE /api/uprint/disconnect` | Removes the stored credentials and session |
+
 ## `POST /api/print`
 
-Mint a kiosk OTP. **Reserves the price; never charges it.** Money moves only when
-`print_history` confirms the page came out — see [UPRINT-PROTOCOL.md §8](UPRINT-PROTOCOL.md).
+Submit a cover page using the signed-in student’s connected UPrint account. The bridge checks its live balance before upload.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
@@ -120,56 +130,15 @@ Mint a kiosk OTP. **Reserves the price; never charges it.** Money moves only whe
 | `clientJobId` | string | – | idempotency: the same value inside the dedupe window returns `409` with the original `jobId` instead of minting twice |
 | `meta` | object | – | `{ tool, title, courseCode, roll }`, truncated, stored on the job for the admin's jobs table |
 
-Page count is read from the PDF itself; a client cannot under-declare it. `total_cost`
-declared to UprintBD is computed the way their own `calculateCost()` does, which is a
-different number from what the student pays — §0 of the protocol doc explains all three.
+The server counts pages from the PDF. A successful response includes `jobId`, `recordId`, `otp`, `expiresAt`, `expectedCost` and `fundingModel: "USER_OWNED_UPRINT"`. The account information in `uprint` includes the email, balance observed before checkout, and estimated cost. The actual charge comes from print history.
 
-**`200`:**
-```json
-{
-  "ok": true,
-  "jobId": "K7Q2M9…",
-  "otp": "902306",
-  "recordId": "13694",
-  "filename": "AssignmentCover_EEE417_24702008_K7Q2M9.pdf",
-  "pages": 1, "copies": 1, "color": false,
-  "cost": 3, "unitPrice": 3, "currency": "BDT",
-  "validForSeconds": 3600,
-  "expiresAt": 1787654321000,
-  "wallet": { "balance": 10, "reserved": 3, "available": 7 }
-}
-```
-
-`cost` is what the student pays. Note the balance is unchanged and `reserved` went up —
-that is the whole design in one object.
-
-**Errors:**
-
-| Status | `error` / `code` | Cause |
-|---|---|---|
-| `400` | `No document was received.` | missing `pdfBase64` |
-| `400` | `The document was empty.` | decoded to zero bytes |
-| `400` | `That file is not a PDF.` | no `%PDF-` magic |
-| `413` | `That document is too large.` | over 15 MB |
-| `403` | `This account has been disabled…` | `disabled` on the user record (distinct from disabled in Firebase Auth) |
-| `400` | — | over `maxPagesPerJob` or `maxCopies` |
-| `402` | `code: INSUFFICIENT_BALANCE` | plus `required`, `available`, `balance`, `reserved` |
-| `429` | `code: TOO_MANY_HOLDS` | too many unused codes already open |
-| `429` | — | jobs-per-hour cap |
-| `409` | — | duplicate `clientJobId`; carries the original `jobId` |
-| `502` | `The kiosk service could not create a code right now. Your balance was not touched.` | UprintBD failed; the hold is released before returning |
-| `503` | `The wallet database is not configured on the server.` | missing secrets |
-
-A `402` carries the numbers the UI needs to say *"you need ৳3 and have ৳0"* without a
-second round trip. The `429`s exist because **every mint spends real money at UprintBD
-even if nothing prints**, so the brake is on minting, not only on the wallet.
-
-**Concurrency:** the UprintBD leg is serialised through one cookie jar — overlapping
-uploads could otherwise attribute the wrong record id, and therefore the wrong OTP, to a
-job. Ledger operations run in parallel and are safe under contention by compare-and-swap.
-
-`/api/print` also runs the reconciler when the last run looks stale, so a cron outage
-delays settlement instead of freezing balances.
+| HTTP status | Meaning |
+|---|---|
+| 401 | LabDDB sign-in required |
+| 402 | `INSUFFICIENT_UPRINT_BALANCE` with `balance` and `required` |
+| 409 | Account connection needs attention or the request is a duplicate. The `code` field distinguishes these cases |
+| 429 | Open-code or hourly quota reached |
+| 502 or 504 | Provider or checkout failure. If `code` is `UPRINT_OTP_RETRIEVAL_FAILED`, the job was queued and its OTP can be checked on UPrint |
 
 ## `GET /api/jobs`
 

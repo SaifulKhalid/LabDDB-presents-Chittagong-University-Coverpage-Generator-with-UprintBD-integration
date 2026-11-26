@@ -45,12 +45,16 @@ const { BASE } = require('./lib/uprint-bridge.js');
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const RECONCILE_EVERY_MS = 60 * 1000;
 
+// v2.1.0 does not need an institutional UprintBD account to run: students bring
+// their own (§10). The old hard exit on a missing UPRINT_EMAIL/UPRINT_PASSWORD
+// would now refuse to start a perfectly valid production configuration, so it is
+// a note rather than a fatal.
 if (!process.env.UPRINT_EMAIL || !process.env.UPRINT_PASSWORD) {
-  console.error(
-    '\n[FATAL] UPRINT_EMAIL and UPRINT_PASSWORD must be set.\n' +
-      '        Copy .env.example to .env and fill in the institutional account.\n'
+  console.log(
+    '[info] No institutional UprintBD account configured. That is the expected\n' +
+      '       v2.1.0 setup — students connect their own accounts in Settings.\n' +
+      '       Set UPRINT_EMAIL/UPRINT_PASSWORD only for admin tooling.\n'
   );
-  process.exit(1);
 }
 
 const context = api.createContext(process.env);
@@ -58,8 +62,8 @@ const context = api.createContext(process.env);
 if (context.missing.length) {
   console.warn(
     `\n[warn] Not configured yet: ${context.missing.join(', ')}\n` +
-      '       Sign-in and wallet routes will answer 503 until these are set.\n' +
-      '       See docs/PRODUCTION-SETUP.md.\n'
+      '       Sign-in, UprintBD connection and print routes will answer 503\n' +
+      '       until these are set. See docs/PRODUCTION-SETUP.md.\n'
   );
 }
 
@@ -167,19 +171,16 @@ const server = http.createServer((req, res) => {
 let reconcileTimer = null;
 function startReconciler() {
   if (context.missing.length) {
-    console.warn('[reconciler] not started — wallet database is not configured.');
+    console.warn('[reconciler] not started — the LabDDB database is not configured.');
     return;
   }
   const tick = async () => {
     try {
-      const summary = await api.reconcile(
-        { rtdb: context.rtdb, session: context.session, env: context.env },
-        { reason: 'interval' }
-      );
-      if (summary.settled || summary.released || summary.unmatched || summary.errors.length) {
+      const summary = await api.reconcile(context, { reason: 'interval' });
+      if (summary.settled || summary.expired || summary.failed || summary.errors.length) {
         console.log(
-          `[reconciler] open=${summary.openJobs} settled=${summary.settled} ` +
-            `released=${summary.released} unmatched=${summary.unmatched}` +
+          `[reconciler] open=${summary.openJobs} users=${summary.usersReached}/${summary.users} ` +
+            `printed=${summary.settled} expired=${summary.expired} failed=${summary.failed}` +
             (summary.errors.length ? ` errors: ${summary.errors.join(' | ')}` : '')
         );
       }
@@ -198,7 +199,10 @@ server.listen(PORT, () => {
   console.log(`  Cover-page generator : http://localhost:${PORT}/`);
   console.log(`  Project admin        : http://localhost:${PORT}/console.html`);
   console.log(`  Coverpage admin      : http://localhost:${PORT}/admin.html`);
-  console.log(`  UprintBD account     : ${process.env.UPRINT_EMAIL}`);
+  console.log(`  Printing model       : students connect their own UprintBD accounts`);
+  console.log(
+    `  Institutional acct   : ${process.env.UPRINT_EMAIL || 'none (admin tooling only)'}`
+  );
   console.log(`  Target               : ${process.env.UPRINT_BASE_URL || BASE}`);
   console.log(`  Reconciler           : every ${RECONCILE_EVERY_MS / 1000}s`);
   console.log(`  ------------------------------------------\n`);

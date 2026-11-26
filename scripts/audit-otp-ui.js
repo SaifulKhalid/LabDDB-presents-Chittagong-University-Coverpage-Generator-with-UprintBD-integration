@@ -3,9 +3,9 @@
  * -----------------------------------------------------------------------------
  * Verifies all 4 required modal states:
  * 1. Successful print -> OTP modal visible with code & countdown
- * 2. Insufficient balance -> Recharge modal/state visible with admin recharge actions
+ * 2. Insufficient balance -> links to UPrint recharge
  * 3. 401 Session error -> Authentication error visible with Sign-in action
- * 4. Provider failure -> Useful error visible with retry action & non-charged notice
+ * 4. Provider failure -> Useful error visible with retry action & provider status
  */
 
 'use strict';
@@ -85,7 +85,7 @@ async function runAudit() {
 
     // 2. Insufficient Balance (402)
     Uprint.renderInsufficient({
-      available: 1,
+      balance: 1,
       required: 5,
       reserved: 0,
       pages: 1,
@@ -96,12 +96,12 @@ async function runAudit() {
 
     const bodyTextInsuff = body.innerText || body.textContent;
     const hasInsuffText = bodyTextInsuff.includes('Insufficient') || bodyTextInsuff.includes('Recharge');
-    const hasWhatsApp = bodyTextInsuff.includes('WhatsApp') || !!document.querySelector('a[href*="wa.me"]');
+    const hasRecharge = !!body.querySelector('a[href="https://uprintbd.com/uprint/dashboard/"]') && bodyTextInsuff.includes('৳1');
     const insuffVisible = isModalVisible();
     results.push({
       test: 'insufficient_balance',
-      pass: insuffVisible && hasInsuffText && hasWhatsApp,
-      details: { visible: insuffVisible, hasInsuffText, hasWhatsApp, debug: getModalDebug() }
+      pass: insuffVisible && hasInsuffText && hasRecharge,
+      details: { visible: insuffVisible, hasInsuffText, hasRecharge, debug: getModalDebug() }
     });
 
     // 3. Authentication Required (401)
@@ -122,11 +122,11 @@ async function runAudit() {
 
     // 4. Provider Failure (500/502/503)
     let retryActionFired = false;
-    Uprint.renderError('Kiosk bridge error: Service unavailable. Your balance was not charged.', () => { retryActionFired = true; }, 'Retry print');
+    Uprint.renderError('UPrint is unavailable. Please try again.', () => { retryActionFired = true; }, 'Retry print');
     await waitTransition();
 
     const bodyTextProv = body.innerText || body.textContent;
-    const hasProvText = bodyTextProv.includes('Kiosk bridge error') && bodyTextProv.includes('not charged');
+    const hasProvText = bodyTextProv.includes('UPrint is unavailable');
     const retryBtn = document.getElementById('otpRetryBtn');
     const hasRetryBtn = retryBtn && retryBtn.textContent.includes('Retry print');
     const provVisible = isModalVisible();

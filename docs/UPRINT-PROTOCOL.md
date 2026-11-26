@@ -4,12 +4,7 @@ This is the complete, verified description of how the bridge obtains a real kios
 **without any API from UprintBD** — by performing the same HTTP requests the UprintBD
 website itself makes for a logged-in user.
 
-All of this is implemented in [`../lib/uprint-bridge.js`](../lib/uprint-bridge.js) and
-was confirmed live against `https://uprintbd.com`.
-
-> **Target stack (observed):** Django + Django REST Framework, session auth + CSRF for
-> the print flow, JWT (`/api/user/*`) for profile/wallet. `DEBUG=True` is on in
-> production, which conveniently leaks exception values we use for diagnostics.
+The production provider is implemented in [the UPrint adapter](../lib/infrastructure/uprint/adapter.js). On 2026-11-26 UPrint returned a session-scoped draft UUID after upload and a numeric queue ID after checkout. Each request uses the student's connected UPrint account. The historical pricing and wallet observations below describe the earlier institutional integration.
 
 ---
 
@@ -105,13 +100,8 @@ fields:
   file                = <the PDF blob, application/pdf, filename>
 ```
 - Built with the global `FormData` + `Blob`; `fetch` sets the multipart boundary.
-- **Success = a `302` whose `Location` is `/uprint/set_options/<id>/`.** That `<id>` is
-  the **record id** for this job — the single most important value in the flow, and the
-  reason we handle redirects manually:
-  ```js
-  location.match(/set_options\/(\d+)/)  // → recordId
-  ```
-- No match → throw with the HTTP status and the raw `Location`.
+- A successful upload redirects to `/uprint/set_options/<draft UUID>/`. Keep the entire path segment and the authenticated session. Some older installations returned a numeric ID here.
+- The draft UUID identifies the options request. Checkout supplies the ID used by the kiosk dashboard.
 
 > ⚠️ **Do not** `GET /uprint/uploader/` — that view is POST-only and 500s on GET
 > (`NoReverseMatch`). Always POST the multipart form directly, as the dashboard does.
@@ -121,12 +111,12 @@ fields:
 This is the pivotal call. It both queues the job and causes UprintBD to generate the OTP.
 
 ```
-POST /uprint/accept_print_info/<recordId>/
+POST /uprint/accept_print_info/<uploadId>/
 Content-Type: application/json; charset=utf-8
 X-CSRFToken:  <csrftoken cookie value>
 X-Requested-With: XMLHttpRequest
 Origin:  https://uprintbd.com
-Referer: https://uprintbd.com/uprint/set_options/<recordId>/
+Referer: https://uprintbd.com/uprint/set_options/<uploadId>/
 
 {
   "total_copies":         <copies>,
@@ -143,11 +133,7 @@ Referer: https://uprintbd.com/uprint/set_options/<recordId>/
   "watermarkOption":      "no_watermark"
 }
 ```
-- **Success = HTTP 200** (the site returns `{"status":"OK"}`).
-- On non-200 we scrape Django's leaked `exception_value` for a precise reason:
-  ```js
-  /<pre class="exception_value">([^<]+)<\/pre>/
-  ```
+- On success the response is `{"status":"OK","record_id":12345}`. Use this numeric ID to look up the OTP, reconcile the job and cancel it. For a legacy numeric upload ID, an OK response may omit `record_id`.
 
 ### Field notes (the ones that bite)
 | Field | Gotcha |
@@ -159,20 +145,7 @@ Referer: https://uprintbd.com/uprint/set_options/<recordId>/
 
 ## 6. `GET /uprint/dashboard/` — scrape the OTP
 
-The OTP appears in the dashboard's job table immediately. Each row shows the OTP in a
-styled cell **right before** a per-row countdown cell `<td id="seconds<recordId>">`.
-We anchor on that countdown id so we can never read a different job's code:
-
-```js
-// primary — anchored to this job's countdown cell
-new RegExp(`text-danger fw-bold fs-5">\\s*(\\d{4,8})\\s*</td>\\s*<td id="seconds${recordId}"`)
-
-// fallback — the nearest OTP-styled cell in the 400 chars before id="seconds<recordId>"
-html.indexOf(`id="seconds${recordId}"`) ...
-```
-
-Because there can be a brief re-render race, we try once, wait **900 ms**, and try again
-before giving up with "queued but no OTP appeared."
+The OTP cell immediately precedes the countdown cell with ID `seconds<recordId>`. Read the OTP as a string to preserve leading zeros. The bridge retries the dashboard read once if the code is pending.
 
 The OTP is a **4–8 digit** code (6 in practice), valid ~1 hour.
 
@@ -274,8 +247,8 @@ GET  /api/user/profile/    Authorization: Bearer <access>   → profile JSON
 GET  /login/                          csrftoken cookie + form token
 POST /login/                          302 /home/, sets sessionid
 GET  /uprint/dashboard/               fresh csrfmiddlewaretoken
-POST /uprint/uploader/  (multipart)   302 /uprint/set_options/<id>/     ← recordId
-POST /uprint/accept_print_info/<id>/  200 {"status":"OK"}               ← mints OTP
+POST /uprint/uploader/  (multipart)   302 /uprint/set_options/<draft UUID>/
+POST /uprint/accept_print_info/<draft UUID>/  200 {"status":"OK","record_id":12345}
 GET  /uprint/dashboard/               scrape OTP anchored to seconds<id>
 ```
 

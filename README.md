@@ -6,9 +6,7 @@
 
 A production-grade Chittagong University Cover Page Generator paired with a **"Get Kiosk OTP"** bridge that talks directly to UprintBD's *existing* web application — **requiring zero API cooperation from UprintBD** — and returns an instant 6-digit kiosk print OTP in a single click.
 
-> **Production URL:** [https://pitch.labddb.workers.dev](https://pitch.labddb.workers.dev)  
-> **Release:** `v2.0.0` (Production Release)  
-> **Headline Property: Nobody is charged unless a page actually printed.** Generating an OTP and walking away costs the student nothing — the money is reserved using Compare-And-Swap (CAS) ledger semantics, and automatically released if unused. See [docs/TESTING.md](docs/TESTING.md) for evidence.
+Students sign in to LabDDB and connect their personal UPrint email and password under **Account settings → Manage UPrint account**. Each **Get Uprint Kiosk OTP** request uses that account. Students can also connect from the print button. [Open the generator](https://pitch.labddb.workers.dev)
 
 ---
 
@@ -44,7 +42,7 @@ npm run verify            # syntax, page markup, load order, responsive CSS — 
 Both of those work on a fresh clone, before any configuration. To actually mint a code:
 
 ```bash
-cp .env.example .env      # then add the institutional UprintBD login
+cp .env.example .env      # configure Firebase and a private 32-byte UPRINT_CRED_KEY
 npm start                 # -> http://localhost:3000/
 ```
 
@@ -56,34 +54,11 @@ Deploying: **[docs/PRODUCTION-SETUP.md](docs/PRODUCTION-SETUP.md)**.
 
 ---
 
-## How the money works
+## Personal UPrint accounts
 
-Three separate numbers, deliberately never conflated:
+The bridge checks the student's UPrint balance before upload. The cover page shows an estimate at ৳3 per monochrome page or ৳5 per colour page. Each kiosk records the actual charge in UPrint history. Older institutional jobs retain their LabDDB wallet records.
 
-| Number | Value | Who sees it |
-|---|---|---|
-| **Declared** to UprintBD in `total_cost` | 3 mono / 5 colour | mirrors UprintBD's own `calculateCost()` |
-| **Billed** by the outlet | 2.00 Tk for a 1-page mono job | confirmed in `transaction_history` |
-| **Paid** by the student | `/config/pricing`, default 3 mono / 5 colour | admin-editable, live |
-
-At the defaults that is **1 Tk margin per b/w page**, and the ledger stores the student's
-price on the job at mint time — so changing the price never re-prices a code already held.
-
-The flow mirrors UprintBD's own behaviour rather than guessing at it: their
-`transaction_history` shows the institutional account is debited **37 s *after* a print
-completes**, not when the code is minted. So the ledger does the same thing —
-
-```
-mint OTP   ->  reserve the price   (balance unchanged, available drops)
-printed    ->  settle              (balance drops once, one statement row)
-expired    ->  release             (no ledger row is written at all)
-```
-
-A cron pass every minute reads `print_history`, settles jobs whose filename shows up
-`Completed`, and releases holds whose OTP lapsed. Students top up out-of-band via bKash and
-the project admin credits the wallet from `/console.html`.
-
----
+The server encrypts each connection with AES-256-GCM and binds it to the verified LabDDB UID. Keep the same private `UPRINT_CRED_KEY` across runtimes that share the database. Apply the [D1 migration](migrations/2026-09-13-v2.1.0-byo-uprint.sql) when upgrading an existing v2.0 installation.
 
 ## The verified flow (one glance)
 
@@ -92,9 +67,9 @@ the project admin credits the wallet from `/console.html`.
 | 1 | `GET /login/` | `csrftoken` cookie + form token |
 | 2 | `POST /login/` | `302 → /home/`, sets `sessionid` |
 | 3 | `GET /uprint/dashboard/` | fresh `csrfmiddlewaretoken` |
-| 4 | `POST /uprint/uploader/` (multipart) | `302 → /uprint/set_options/<id>/` |
-| 5 | `POST /uprint/accept_print_info/<id>/` (JSON) | `{"status":"OK"}` — **queues job + mints OTP** |
-| 6 | `GET /uprint/dashboard/` | scrape the **6-digit OTP** for `<id>` |
+| 4 | `POST /uprint/uploader/` (multipart) | `302 → /uprint/set_options/<draft UUID>/` |
+| 5 | `POST /uprint/accept_print_info/<draft UUID>/` (JSON) | `{"status":"OK","record_id":12345}` — **queues job + mints OTP** |
+| 6 | `GET /uprint/dashboard/` | scrape the **6-digit OTP** for the returned numeric `record_id` |
 | 7 | `GET /uprint/print_history/` | `Completed` — the settlement ground truth |
 
 Byte-level detail — every header, the full options payload, the OTP-scraping regex,

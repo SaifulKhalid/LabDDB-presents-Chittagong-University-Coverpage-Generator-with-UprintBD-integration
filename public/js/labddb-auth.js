@@ -1,19 +1,5 @@
 /* =============================================================================
-   labddb-auth.js — Google sign-in, the DDB wallet, and the account chip.
-   -----------------------------------------------------------------------------
-   Deliberate design choice: **the app stays anonymous by default.** Browsing
-   courses, filling a cover page, previewing and downloading the PDF all work with
-   no account, exactly as before. Sign-in is asked for at one moment only — the
-   tap on "Get Kiosk OTP" — because that is the only action that spends money.
-
-   Two Firebase apps:
-     default app  = lddb-demo   so every existing firebase.database() call in
-                                app.js / admin.js keeps working untouched.
-     'labddb-pro' = LabDDB-Pro  auth + wallet, shared across LabDDB tools.
-
-   The wallet is a live listener, not a poll: the moment the admin tops someone up
-   or the reconciler settles a print, the chip in the header changes by itself.
-
+   LabDDB sign-in, student profile and personal UPrint account settings.
    Exposes window.LabDDB.auth.
    ============================================================================= */
 (function (global) {
@@ -27,7 +13,6 @@
 
   var authApp = null;
   var fbAuth = null;
-  var walletRef = null;
 
   var state = {
     ready: false,
@@ -35,7 +20,6 @@
     user: null, // { uid, email, displayName, photoURL }
     wallet: { balance: 0, reserved: 0, available: 0 },
     roles: { coverAdmin: false, projectAdmin: false },
-    walletLoaded: false,
   };
 
   var listeners = [];
@@ -100,12 +84,12 @@
     }
 
     fbAuth.onAuthStateChanged(function (user) {
-      detachWallet();
+      closeSheet(document.getElementById('walletSheet'));
+      closeSheet(document.getElementById('uprintSettingsSheet'));
       if (!user) {
         state.user = null;
         state.wallet = { balance: 0, reserved: 0, available: 0 };
         state.roles = { coverAdmin: false, projectAdmin: false };
-        state.walletLoaded = false;
         try {
           localStorage.removeItem('labddb_remembered_roll');
           for (var i = localStorage.length - 1; i >= 0; i--) {
@@ -129,7 +113,6 @@
         photoURL: user.photoURL || '',
         roll: '',
       };
-      attachWallet(user.uid);
       emit();
 
       // Audit user sign-in
@@ -155,45 +138,6 @@
     state.ready = true;
     var pending = readyResolvers.splice(0);
     for (var i = 0; i < pending.length; i++) pending[i](state);
-  }
-
-  function attachWallet(uid) {
-    try {
-      walletRef = authApp.database().ref('wallets/' + uid);
-      walletRef.on(
-        'value',
-        function (snap) {
-          var w = snap.val() || {};
-          var balance = Number(w.balance) || 0;
-          var reserved = Number(w.reserved) || 0;
-          state.wallet = {
-            balance: balance,
-            reserved: reserved,
-            available: Math.max(0, balance - reserved),
-          };
-          state.walletLoaded = true;
-          emit();
-        },
-        function (err) {
-          // Most likely the security rules are not deployed yet. The chip falls
-          // back to whatever /api/me reported.
-          console.warn('[labddb-auth] wallet listener denied:', err && err.message);
-          state.walletLoaded = true;
-          emit();
-        }
-      );
-    } catch (err) {
-      console.warn('[labddb-auth] wallet listener failed', err);
-    }
-  }
-
-  function detachWallet() {
-    if (walletRef) {
-      try {
-        walletRef.off();
-      } catch (_) {}
-      walletRef = null;
-    }
   }
 
   // ---------------------------------------------------------------------------
@@ -222,11 +166,11 @@
         headers: headers,
         body: opts.body,
       }).then(function (res) {
-        if (res.status === 401 && token && !_retried) {
-          return authedFetch(path, opts, true);
-        }
         return res.json().then(
           function (data) {
+            if (res.status === 401 && token && !_retried && data.code !== 'UPRINT_AUTH_FAILED') {
+              return authedFetch(path, opts, true);
+            }
             if (!res.ok || data.ok === false) {
               var err = new Error(data.error || 'Request failed (HTTP ' + res.status + ')');
               err.status = res.status;
@@ -256,7 +200,7 @@
           coverAdmin: !!roles.coverAdmin,
           disabled: !!roles.disabled,
         };
-        if (!state.walletLoaded && data.wallet) state.wallet = data.wallet;
+        if (data.wallet) state.wallet = data.wallet;
         if (data.pricing) CFG.pricing = data.pricing;
         if (data.user) {
           if (state.user) {
@@ -332,7 +276,6 @@
     if (state.user) {
       logActivity('USER_SIGN_OUT', { type: 'auth', id: state.user.uid });
     }
-    detachWallet();
     clearRememberedRoll();
     if (!fbAuth) return Promise.resolve();
     return fbAuth.signOut();
@@ -419,24 +362,9 @@
         'referrerpolicy="no-referrer" onerror="this.style.display=\'none\'" />'
       : '<span class="account-avatar account-avatar--letter">' + esc(initial) + '</span>';
 
-    var low = state.wallet.available < (CFG.pricing.mono || 3);
-
     host.innerHTML =
-      '<button type="button" class="account-chip' +
-      (low ? ' account-chip--low' : '') +
-      '" id="accountChipBtn" title="' +
-      esc(state.user.email) +
-      '">' +
-      avatar +
-      '<span class="account-chip-wallet">' +
-      '<span class="account-chip-balance">' +
-      taka(state.wallet.available) +
-      '</span>' +
-      (state.wallet.reserved
-        ? '<span class="account-chip-reserved">' + taka(state.wallet.reserved) + ' held</span>'
-        : '<span class="account-chip-reserved">DDB balance</span>') +
-      '</span>' +
-      '</button>';
+      '<button type="button" class="account-chip" id="accountChipBtn" title="' + esc(state.user.email) + '">' +
+      avatar + '<span class="account-chip-label">Account settings</span></button>';
 
     var btn = document.getElementById('accountChipBtn');
     if (btn) btn.onclick = openWalletSheet;
@@ -535,8 +463,7 @@
     body.innerHTML =
       '<div class="signin-lead">' +
       (reason ? '<p class="signin-reason">' + esc(reason) + '</p>' : '') +
-      '<p>Sign in with Google to get a kiosk print code. Your DDB balance is shared ' +
-      'across every LabDDB tool.</p>' +
+      '<p>Sign in to LabDDB with Google, then connect the UPrint account you use at the kiosk.</p>' +
       '</div>' +
       '<button type="button" class="google-signin-btn" id="googleSignInBtn">' +
       '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">' +
@@ -549,7 +476,7 @@
       '</button>' +
       '<p class="signin-fineprint">' +
       esc(priceLine) +
-      '. You are only charged when a page actually prints — an unused code costs nothing.' +
+      '. UPrint calculates the final cost at the kiosk.' +
       '</p>' +
       '<div class="signin-error" id="signInError" hidden></div>';
 
@@ -681,6 +608,90 @@
     return m[id.substring(0, 2)] || '';
   }
 
+  function openUprintSettings(continuePrint) {
+    if (!state.user) return openSignInSheet();
+    var uid = state.user.uid;
+    var overlay = buildSheet('uprintSettingsSheet');
+    var card = overlay.querySelector('.modal-card');
+    var body = card.querySelector('[data-role="body"]');
+    var panel = document.createElement('div');
+    body.replaceChildren(panel);
+    card.querySelector('[data-role="title"]').textContent = 'Your UPrint account';
+    card.querySelector('[data-role="tag"]').textContent = 'Print settings';
+    function close() {
+      panel.replaceChildren();
+      closeSheet(overlay);
+    }
+    card.querySelector('[data-role="close"]').onclick = close;
+    overlay.onclick = function (event) { if (event.target === overlay) close(); };
+    overlay.hidden = false;
+    overlay.classList.add('show', 'active');
+
+    function active() {
+      return !overlay.hidden && body.contains(panel) && state.user && state.user.uid === uid;
+    }
+
+    function display(account, editing) {
+      var connected = account.connected;
+      var showForm = editing || !!continuePrint || !connected || account.status !== 'active';
+      panel.innerHTML =
+        (connected
+          ? '<p>Connected as <strong>' + esc(account.email) + '</strong></p>' +
+            '<p>Last checked balance <strong>' + (account.balance == null ? 'Unavailable' : taka(account.balance)) + '</strong></p>'
+          : '<p>Connect your personal UPrint account to send cover pages to the kiosk.</p>') +
+        (showForm
+          ? '<form id="uprintConnectForm">' +
+            '<label class="form-label">UPrint email<input class="form-input" name="email" type="email" autocomplete="username" required value="' + esc(account.email || '') + '"></label>' +
+            '<label class="form-label">UPrint password<input class="form-input" name="password" type="password" autocomplete="current-password" required></label>' +
+            '<button class="btn-small-action" type="submit">' + (continuePrint ? 'Connect and get kiosk OTP' : connected ? 'Reconnect account' : 'Connect account') + '</button></form>'
+          : '<div class="wallet-actions"><button class="btn-small-action" type="button" id="refreshUprint">Refresh balance</button>' +
+            '<button class="btn-small-action" type="button" id="editUprint">Reconnect</button></div>') +
+        (connected ? '<button class="btn-small-action danger" type="button" id="disconnectUprint">Disconnect</button>' : '') +
+        '<p class="wallet-hint" role="status" aria-live="polite"></p>';
+
+      var status = panel.querySelector('[role="status"]');
+      function submit(path, options) {
+        var controls = panel.querySelectorAll('input,button');
+        controls.forEach(function (el) { el.disabled = true; });
+        status.textContent = 'Contacting UPrint…';
+        authedFetch('/api/uprint/' + path, options).then(function (updated) {
+          if (!active()) return;
+          if (path === 'connect' && continuePrint) {
+            close();
+            continuePrint();
+          } else {
+            display(updated);
+          }
+        }).catch(function (err) {
+          if (!active()) return;
+          controls.forEach(function (el) { el.disabled = false; });
+          status.textContent = err.message;
+        });
+      }
+
+      var form = panel.querySelector('form');
+      if (form) form.onsubmit = function (event) {
+        event.preventDefault();
+        var payload = JSON.stringify({ email: form.elements.email.value.trim(), password: form.elements.password.value });
+        form.elements.password.value = '';
+        submit('connect', { method: 'POST', body: payload });
+      };
+      var edit = panel.querySelector('#editUprint');
+      if (edit) edit.onclick = function () { display(account, true); };
+      var refresh = panel.querySelector('#refreshUprint');
+      if (refresh) refresh.onclick = function () { submit('refresh', { method: 'POST' }); };
+      var disconnect = panel.querySelector('#disconnectUprint');
+      if (disconnect) disconnect.onclick = function () { submit('disconnect', { method: 'DELETE' }); };
+    }
+
+    panel.textContent = 'Loading your UPrint account…';
+    authedFetch('/api/uprint/account').then(function (account) {
+      if (active()) display(account);
+    }).catch(function (err) {
+      if (active()) panel.textContent = err.message;
+    });
+  }
+
   function openWalletSheet() {
     if (!state.user) return openSignInSheet();
 
@@ -688,11 +699,9 @@
     var card = overlay.querySelector('.modal-card');
     var body = overlay.querySelector('[data-role="body"]');
     card.querySelector('[data-role="tag"]').textContent = 'LabDDB profile';
-    card.querySelector('[data-role="title"]').textContent = 'Profile & Wallet';
+    card.querySelector('[data-role="title"]').textContent = 'Account settings';
 
     function render(jobs, ledgerNote) {
-      var w = state.wallet;
-      var monoPages = CFG.pricing.mono ? Math.floor(w.available / CFG.pricing.mono) : 0;
       var savedRoll = getRememberedRoll();
 
       var open = (jobs || []).filter(function (j) {
@@ -700,24 +709,7 @@
       });
 
       body.innerHTML =
-        '<div class="wallet-hero">' +
-        '<div class="wallet-hero-amount">' + taka(w.available) + '</div>' +
-        '<div class="wallet-hero-label">available to spend</div>' +
-        (w.reserved
-          ? '<div class="wallet-hero-held">' +
-            taka(w.reserved) +
-            ' held for ' +
-            open.length +
-            ' unused code' +
-            (open.length === 1 ? '' : 's') +
-            '</div>'
-          : '') +
-        '</div>' +
-
-        '<div class="wallet-facts">' +
-        '<div class="wallet-fact"><span>Top-ups received</span><strong>' + taka(w.balance) + '</strong></div>' +
-        '<div class="wallet-fact"><span>Enough for</span><strong>' + monoPages + ' b/w page' + (monoPages === 1 ? '' : 's') + '</strong></div>' +
-        '</div>' +
+        '<button type="button" class="btn-small-action" id="manageUprint">Manage UPrint account</button>' +
 
         '<!-- Student Profile & Default Roll Section -->' +
         '<div class="wallet-section wallet-section--profile">' +
@@ -755,25 +747,8 @@
                 );
               })
               .join('') +
-            '<p class="wallet-hint">Cancelling returns the held money straight away. ' +
-            'Letting a code expire does the same thing automatically.</p>' +
             '</div>'
           : '') +
-
-        '<div class="wallet-section">' +
-        '<h4>Need more balance?</h4>' +
-        '<p class="wallet-hint">DDB balance is topped up manually by the LabDDB Admin (<strong>+8801516599675</strong>). Send bKash / Nagad to this number, then contact via WhatsApp or Call with your TrxID & Student Roll.</p>' +
-        '<div class="recharge-buttons-row" style="margin-top:12px;">' +
-        '<a href="https://wa.me/8801516599675?text=Hi%20Admin%2C%20I%20want%20to%20recharge%20my%20LabDDB%20balance." target="_blank" rel="noopener noreferrer" class="btn-recharge-action btn-whatsapp">' +
-        '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.301-.15-1.78-.878-2.056-.978-.276-.1-.476-.15-.676.15-.2.3-.777.978-.952 1.178-.175.2-.351.226-.652.075-.301-.15-1.272-.469-2.423-1.496-.896-.799-1.501-1.786-1.677-2.087-.175-.301-.019-.464.132-.614.135-.135.301-.351.451-.527.15-.175.2-.3.301-.501.1-.2.05-.376-.025-.526-.075-.15-.676-1.63-.927-2.232-.244-.585-.493-.506-.676-.515-.175-.01-.376-.01-.576-.01s-.526.075-.802.376c-.276.3-1.053 1.028-1.053 2.507s1.078 2.908 1.228 3.109c.15.2 2.122 3.24 5.141 4.544.718.31 1.279.496 1.716.635.722.23 1.378.197 1.897.12.578-.087 1.78-.727 2.03-1.43.25-.702.25-1.303.175-1.43-.075-.125-.276-.2-.576-.35zM12 2C6.477 2 2 6.477 2 12c0 1.891.524 3.66 1.434 5.176L2 22l4.981-1.39A9.957 9.957 0 0 0 12 22c5.523 0 10-4.477 10-10S17.523 2 12 2zm0 18.2a8.167 8.167 0 0 1-4.17-1.144l-.299-.178-3.093.863.876-3.008-.195-.313A8.163 8.163 0 0 1 3.8 12c0-4.522 3.678-8.2 8.2-8.2s8.2 3.678 8.2 8.2-3.678 8.2-8.2 8.2z"/></svg>' +
-        '<span>WhatsApp Admin</span>' +
-        '</a>' +
-        '<a href="tel:+8801516599675" class="btn-recharge-action btn-call">' +
-        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>' +
-        '<span>Call Admin</span>' +
-        '</a>' +
-        '</div>' +
-        '</div>' +
 
         (ledgerNote ? '<p class="wallet-hint">' + esc(ledgerNote) + '</p>' : '') +
 
@@ -782,6 +757,11 @@
         '<button type="button" class="btn-small-action danger" id="walletSignOut">Sign out</button>' +
         '</div>' +
         '<p class="wallet-identity">' + esc(state.user.email) + '</p>';
+
+      body.querySelector('#manageUprint').onclick = function () {
+        closeSheet(overlay);
+        openUprintSettings();
+      };
 
       // Bind Saved Roll Input & Preview
       var rollInput = document.getElementById('profileSavedRoll');
@@ -870,7 +850,7 @@
           })
             .then(function () {
               if (global.Uprint && global.Uprint.showToast) {
-                global.Uprint.showToast('Code cancelled — balance returned.', '↩️');
+                global.Uprint.showToast('Kiosk code cancelled.', '↩️');
               }
               load();
             })
@@ -947,6 +927,7 @@
     requireUser: requireUser,
     openSignIn: openSignInSheet,
     openWallet: openWalletSheet,
+    openUprintSettings: openUprintSettings,
     getRememberedRoll: getRememberedRoll,
     setRememberedRoll: setRememberedRoll,
     clearRememberedRoll: clearRememberedRoll,

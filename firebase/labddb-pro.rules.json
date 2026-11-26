@@ -1,6 +1,7 @@
 {
   "//": [
-    "LabDDB-Pro Realtime Database rules — authentication and the DDB wallet.",
+    "LabDDB-Pro Realtime Database rules — authentication, the DDB wallet, and",
+    "each student's own UprintBD connection.",
     "",
     "Deploy with:   firebase deploy --only database --project labddb-pro",
     "(or paste into Firebase console -> Realtime Database -> Rules)",
@@ -8,19 +9,23 @@
     "The single idea here: NOTHING in this database is writable from a browser.",
     "Every number that represents money is moved by the Cloudflare Worker using a",
     "service-account credential, which bypasses these rules entirely. So `.write`",
-    "is false on every path — not as a placeholder, but as the design. A student's",
-    "browser can read their own balance and never change it, which is what makes",
-    "'you are only charged for a page that printed' a property of the system rather",
-    "than a promise.",
+    "is false on every path — not as a placeholder, but as the design.",
     "",
     "Reads are scoped to the owner with auth.uid == $uid. `config` is the one",
     "public node: the cost calculator quotes a price before anyone signs in, and a",
-    "price list is not a secret.",
+    "price list is not a secret. `uprintAccounts` is the one node where even the",
+    "owner cannot read their own row — see the note on it below.",
     "",
     "Note that denying reads on /users means a signed-in user cannot enumerate",
     "other students. The admin console reads the whole tree through the Worker,",
     "which checks the caller's email on every request (see requireAdmin in",
-    "lib/api.js) rather than relying on a role stored in the database."
+    "lib/api/handlers/admin.js) rather than relying on a role stored in the",
+    "database.",
+    "",
+    "v2.1.0 note: `wallets` and `ledger` are no longer part of the print path.",
+    "Students pay UprintBD from their own accounts. The nodes stay for the",
+    "historical statement and for the top-up tooling; nothing in the new print",
+    "flow reads or writes them."
   ],
 
   "rules": {
@@ -80,14 +85,39 @@
       ".write": false
     },
 
+    "uprintAccounts": {
+      "//": [
+        "v2.1.0: each student's own UprintBD connection, keyed by LabDDB UID.",
+        "",
+        "Both flags are false — including .read, and including for the owner.",
+        "Every other per-user node here lets a signed-in student read their own",
+        "row, and this one deliberately does not, because the node holds the",
+        "AES-GCM sealed password and sealed session for their UprintBD account.",
+        "MASTER SPEC §8: 'UprintBD credentials must not be client-readable",
+        "through Firebase' and 'do not expose encrypted credential blobs",
+        "unnecessarily'. A sealed blob is not a secret a browser has any use",
+        "for, and handing one out turns an offline attack into a download.",
+        "",
+        "The Settings panel gets what it needs — connected, email, balance,",
+        "status — from GET /api/uprint/account, which is a server-side read",
+        "that passes through toPublic() and cannot emit sealed material.",
+        "",
+        "Ownership is enforced by the server resolving the row from the verified",
+        "LabDDB UID (§27), never from anything the client sends. These rules are",
+        "the second line: even a leaked database URL yields nothing here."
+      ],
+      ".read": false,
+      ".write": false
+    },
+
     "printIndex": {
-      "//": "filename -> job. Server only: it maps a filename to the person who paid.",
+      "//": "filename -> job. Server only: it maps a filename to the person who printed it.",
       ".read": false,
       ".write": false
     },
 
     "admin": {
-      "//": "Institutional UprintBD balance, reconciler state, unmatched prints. Server only.",
+      "//": "Reconciler state, institutional UprintBD tooling, legacy unmatched prints. Server only.",
       ".read": false,
       ".write": false
     },

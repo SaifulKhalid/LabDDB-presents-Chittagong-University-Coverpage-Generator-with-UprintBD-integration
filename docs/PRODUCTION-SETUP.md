@@ -1,5 +1,15 @@
 # Production setup
 
+## Personal UPrint accounts
+
+Keep the Firebase auth and database bindings. Configure a stable private `UPRINT_CRED_KEY` containing 32 random bytes encoded as base64 or hex. The LabDDB-Pro rules must keep `uprintAccounts` private. For an existing v2.0 D1 database, apply the [account migration](../migrations/2026-09-13-v2.1.0-byo-uprint.sql) once before deploying. Fresh databases use [schema.sql](../schema.sql).
+
+Verify the upgrade with a student login. Connect a UPrint account in Account settings, submit a one-page cover, match the OTP to the UPrint dashboard, then cancel the job and disconnect. Institutional credentials are optional for historical jobs and admin tools.
+
+## Earlier institutional deployment
+
+The wallet funding and settlement procedures below describe the v2.0 release.
+
 Everything needed to take this from a working prototype to a service students use, in the
 order it has to happen. Budget about an hour for the first pass, most of it in the Firebase
 console.

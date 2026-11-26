@@ -305,54 +305,18 @@
     var t = o.totals || {};
     var u = o.uprint || {};
 
-    // The UprintBD balance is our cost side: when it runs dry, nobody can print,
-    // however much DDB balance students are holding. So it leads, and it turns
-    // amber while there is still time to top it up via bKash.
-    var uprintTone = u.accountBalance == null
-      ? null
-      : u.accountBalance < 50 ? 'danger' : u.accountBalance < 200 ? 'warn' : 'good';
-
+    var legacy = o.legacy || {};
     $('overviewMetrics').innerHTML =
-      metricCard(
-        'UprintBD account',
-        u.accountBalance == null ? '—' : taka(u.accountBalance),
-        u.accountBalanceAt ? 'checked ' + ago(u.accountBalanceAt) : 'not checked yet',
-        uprintTone
-      ) +
-      metricCard('Users', String(t.users || 0), 'with an account') +
-      metricCard('Student balances', taka(t.floatHeld || 0), 'topped up, unspent') +
-      metricCard('Held right now', taka(t.reserved || 0), (t.openHolds || 0) + ' unprinted code(s)', t.openHolds ? 'warn' : null) +
-      metricCard(
-        'Unmatched prints',
-        String(u.unmatchedPrints || 0),
-        u.unmatchedPrints ? 'paper nobody was charged for' : 'all prints accounted for',
-        u.unmatchedPrints ? 'danger' : 'good'
-      );
+      metricCard('Connected UPrint accounts', String(t.connectedAccounts || 0), 'personal accounts') +
+      metricCard('Users', String(t.users || 0), 'LabDDB accounts') +
+      metricCard('Open jobs', String(t.openJobs || 0), 'waiting for a kiosk') +
+      metricCard('Legacy wallet balances', taka(legacy.floatHeld || 0), 'LabDDB credit');
 
     var pill = $('uprintPillText');
-    var dot = $('uprintDot');
-    if (pill) {
-      pill.textContent = u.accountBalance == null
-        ? 'UprintBD balance unknown'
-        : 'UprintBD ' + taka(u.accountBalance);
-    }
-    if (dot) {
-      dot.className = 'pulse-dot ' + (u.accountBalance == null ? 'down' : uprintTone === 'danger' ? 'down' : 'up');
-    }
-
-    var p = o.pricing || {};
+    if (pill) pill.textContent = 'Personal UPrint accounts';
     $('moneyPosition').innerHTML =
-      '<dl class="console-dl">' +
-      '<dt>Price per b/w page</dt><dd>' + taka(p.mono) + '</dd>' +
-      '<dt>Price per colour page</dt><dd>' + taka(p.color) + '</dd>' +
-      '<dt>Student balances on hand</dt><dd>' + taka(t.floatHeld || 0) + '</dd>' +
-      '<dt>Of which reserved</dt><dd>' + taka(t.reserved || 0) + '</dd>' +
-      '<dt>Open holds</dt><dd>' + (t.openHolds || 0) + ' worth ' + taka(t.openHoldValue || 0) + '</dd>' +
-      '</dl>' +
-      '<p class="console-muted console-note">' +
-      'Student balances are a liability, not income: every taka there is a page someone ' +
-      'has already paid for and has not printed. Keep the UprintBD account above it.' +
-      '</p>';
+      '<dl class="console-dl"><dt>Legacy LabDDB credit</dt><dd>' + taka(legacy.floatHeld || 0) + '</dd>' +
+      '<dt>Legacy holds</dt><dd>' + taka(legacy.reserved || 0) + '</dd></dl>';
 
     var lastRun = u.lastRun || {};
     var stale = !u.lastReconcileAt || Date.now() - u.lastReconcileAt > 10 * 60 * 1000;
@@ -367,9 +331,7 @@
       (u.lastError
         ? '<p class="console-error">Last error: ' + esc(u.lastError) + '</p>'
         : '<p class="console-muted console-note">' +
-          'The reconciler is what turns holds into charges. If it stalls, prints stay ' +
-          'reserved and nobody is over-charged — but the money stays frozen, so a stale ' +
-          'timestamp is worth chasing.</p>');
+          'UPrint history confirms which kiosk jobs printed.</p>');
   }
 
   function loadOverview(btn) {
@@ -616,10 +578,10 @@
   var JOB_STATUS = {
     reserving: ['Creating', 'pending'],
     reserved: ['Not printed yet', 'pending'],
-    printed: ['Printed · charged', 'done'],
-    expired: ['Expired · refunded', 'muted'],
-    cancelled: ['Cancelled · refunded', 'muted'],
-    failed: ['Failed · not charged', 'muted'],
+    printed: ['Printed', 'done'],
+    expired: ['Expired', 'muted'],
+    cancelled: ['Cancelled', 'muted'],
+    failed: ['Failed', 'muted'],
   };
 
   function renderJobs() {
@@ -629,7 +591,7 @@
     if (!data.jobs.length) {
       body.innerHTML =
         '<tr><td colspan="8" class="console-empty">' +
-        (data.jobScope === 'open' ? 'No open holds — every code has been printed or refunded.' : 'No jobs yet.') +
+        (data.jobScope === 'open' ? 'No open print jobs.' : 'No jobs yet.') +
         '</td></tr>';
       return;
     }
@@ -637,7 +599,7 @@
     body.innerHTML = data.jobs
       .map(function (j) {
         var s = JOB_STATUS[j.status] || [j.status || '—', 'muted'];
-        var live = j.status === 'reserved' || j.status === 'reserving';
+        var live = j.status === 'reserved';
         return (
           '<tr data-uid="' + esc(j.uid || '') + '" data-job="' + esc(j.id) + '">' +
           '<td>' + esc(when(j.createdAt)) + '</td>' +
@@ -649,8 +611,8 @@
           '<td class="mono">' + esc(live && j.otp ? j.otp : '—') + '</td>' +
           '<td class="actions">' +
           (live
-            ? '<button type="button" class="btn btn-ghost btn-xs" data-act="settle">Force settle</button>' +
-              '<button type="button" class="btn btn-ghost btn-xs" data-act="expire">Refund &amp; delete</button>'
+            ? '<button type="button" class="btn btn-ghost btn-xs" data-act="settle">Mark printed</button>' +
+              '<button type="button" class="btn btn-ghost btn-xs" data-act="expire">Cancel job</button>'
             : '<span class="console-muted">—</span>') +
           '</td></tr>'
         );
@@ -672,22 +634,18 @@
   function doJobAction(uid, jobId, action) {
     var settling = action === 'settle';
     return confirmAction(
-      settling ? 'Charge for this print?' : 'Refund and delete this code?',
+      settling ? 'Mark this job as printed?' : 'Cancel this UPrint job?',
       settling
-        ? 'Use this only when you know the page really printed but the reconciler could ' +
-          'not match it — usually a renamed file. The balance is charged now. Clicking ' +
-          'twice is safe: the ledger will not charge the same job again.'
-        : 'The code is deleted at UprintBD first, then the hold is released back to the ' +
-          'student. If the page has already printed, settle it instead — refunding a printed ' +
-          'page means the institution paid and nobody did.',
-      settling ? 'Charge it' : 'Refund it'
+        ? 'Confirm that the kiosk printed this document. For a legacy LabDDB job, this settles its wallet hold.'
+        : 'The queued request will be cancelled at UPrint. Any legacy LabDDB wallet hold will be released.',
+      settling ? 'Mark printed' : 'Cancel job'
     ).then(function (ok) {
       if (!ok) return null;
       return api('/api/admin/job-action', {
         method: 'POST',
         body: JSON.stringify({ uid: uid, jobId: jobId, action: action }),
       }).then(function () {
-        toast(settling ? 'Job settled.' : 'Hold released.', '✅');
+        toast(settling ? 'Job marked printed.' : 'Kiosk code cancelled.', '✅');
         return Promise.all([loadJobs(), loadOverview()]);
       });
     });
@@ -839,7 +797,7 @@
   var SETTING_FIELDS = [
     ['priceMono', 'mono', 'pricing'],
     ['priceColor', 'color', 'pricing'],
-    ['priceMaxCopies', 'maxCopies', 'pricing'],
+    ['priceMaxCopies', 'maxCopies', 'limits'],
     ['limitOpenHolds', 'maxOpenHolds', 'limits'],
     ['limitPerHour', 'maxJobsPerHour', 'limits'],
     ['limitPages', 'maxPagesPerJob', 'limits'],
@@ -868,7 +826,7 @@
     var bad = null;
     SETTING_FIELDS.forEach(function (f) {
       var input = $(f[0]);
-      if (!input || input.value === '') return;
+      if (!input || input.readOnly || input.value === '') return;
       var n = Number(input.value);
       if (!isFinite(n) || n < 0 || Math.round(n) !== n) bad = bad || f[1];
       payload[f[1]] = n;
@@ -885,8 +843,8 @@
         data.pricing = res.pricing;
         data.limits = res.limits;
         fillSettings();
-        if (status) status.textContent = 'Saved. Every calculator now quotes these prices.';
-        toast('Pricing and limits saved.', '✅');
+        if (status) status.textContent = 'Limits saved.';
+        toast('Print limits saved.', '✅');
         return loadOverview();
       })
       .catch(function () {

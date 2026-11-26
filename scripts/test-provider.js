@@ -18,6 +18,9 @@ const {
   parseBalance,
   parseCountdownCell,
   parseQueuedRecordIds,
+  uploadIdFromLocation,
+  checkoutRecordId,
+  parseDashboardJob,
   parsePrintHistory,
   dhakaDate,
 } = require('../lib/infrastructure/uprint/parsers.js');
@@ -120,6 +123,40 @@ async function testAsync(name, fn) {
   });
 
   console.log('\n3. Real Captured Fixtures Verification:');
+  test('only complete upload IDs and successful checkouts identify queue records', () => {
+    const base = 'https://uprintbd.com';
+    const uuid = '12345678-9abc-4def-abcd-0123456789ab';
+    assert.strictEqual(uploadIdFromLocation('/uprint/set_options/' + uuid + '/', base), uuid);
+    assert.strictEqual(uploadIdFromLocation('/uprint/set_options/12junk/', base), null);
+    assert.strictEqual(uploadIdFromLocation('https://other.example/uprint/set_options/123/', base), null);
+    assert.strictEqual(checkoutRecordId({ status: 'OK' }, '9876'), '9876');
+    assert.strictEqual(checkoutRecordId({ status: 'OK' }, uuid), null);
+    assert.strictEqual(checkoutRecordId({ status: 'error', record_id: 123 }, uuid), null);
+    assert.strictEqual(checkoutRecordId({ status: 'OK', record_id: 'invalid' }, '9876'), null);
+    const html = '<tr><td>123456</td><td id="seconds1"></td></tr><tr><td></td><td id="seconds2"></td></tr>';
+    assert.strictEqual(parseDashboardJob(html, '2').otp, null);
+  });
+
+  await testAsync('checkout uses the draft UUID and returns the OTP for the final numeric record', async () => {
+    const adapter = new UprintBDAdapter();
+    const uuid = '12345678-9abc-4def-abcd-0123456789ab';
+    const dashboard = '<tr><td>999999</td><td id="seconds12345678"></td></tr>' +
+      '<tr><td class="otp">012345</td><td id="seconds54321">00:40</td></tr>';
+    adapter.fetchAuthed = async () => new Response(dashboard);
+    adapter.fetchWithJar = async (url, opts) => {
+      if (url.endsWith('/uploader/')) {
+        assert.ok(opts.body.get('file'));
+        return new Response(null, { status: 302, headers: { location: '/uprint/set_options/' + uuid + '/' } });
+      }
+      assert.ok(url.endsWith('/accept_print_info/' + uuid + '/'));
+      assert.strictEqual(JSON.parse(opts.body).total_cost, 6);
+      return Response.json({ status: 'OK', record_id: 54321 });
+    };
+    const result = await adapter.uploadAndQueue(new Uint8Array([1]), { copies: 2 });
+    assert.strictEqual(result.recordId, '54321');
+    assert.strictEqual(result.otp, '012345');
+    assert.strictEqual(result.validForSeconds, 40);
+  });
   const histPath = path.join(__dirname, '_print_history.html');
   if (fs.existsSync(histPath)) {
     test('parsePrintHistory successfully parses _print_history.html fixture', () => {

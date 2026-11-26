@@ -1,4 +1,10 @@
-# Local Setup
+# Local setup
+
+Configure Firebase and a 32-byte `UPRINT_CRED_KEY` in the gitignored `.env`, then run `npm start`. The key must match any other deployment that reads the same account records. Open the generator, sign in and choose **Account settings → Manage UPrint account**. Use a personal UPrint login with enough balance for the requested cover. [Environment variables](../.env.example)
+
+## Earlier institutional setup
+
+The wallet examples and institutional smoke tests below describe the v2.0 deployment.
 
 Running the project on your own machine. **For deploying it, see
 [PRODUCTION-SETUP.md](PRODUCTION-SETUP.md)** — that covers the two Firebase projects, the
@@ -39,8 +45,8 @@ cp .env.example .env
 
 | Var | Required | Default | Purpose |
 |---|---|---|---|
-| `UPRINT_EMAIL` | ✅ | — | institutional account the bridge logs in as |
-| `UPRINT_PASSWORD` | ✅ | — | its password |
+| `UPRINT_CRED_KEY` | yes | — | seals personal connections |
+| `UPRINT_EMAIL` / `UPRINT_PASSWORD` | optional | — | legacy account tools |
 | `FIREBASE_API_KEY` | for sign-in | — | verifies the browser's ID tokens |
 | `LABDDB_PROJECT_ID` | for sign-in | — | LabDDB-Pro project id; rejects tokens from other projects |
 | `LABDDB_DATABASE_URL` | for the wallet | — | LabDDB-Pro RTDB |
@@ -51,17 +57,7 @@ cp .env.example .env
 | `ALLOWED_ORIGIN` | – | `*` | `*` echoes the caller's origin. Fine locally, [too loose in production](SECURITY.md#8-transport-cors-logging) |
 | `UPRINT_BASE_URL` | – | `https://uprintbd.com` | override for staging |
 
-**Only the UprintBD pair is fatal.** Miss either and the server prints `[FATAL]` and exits.
-Everything else degrades instead:
-
-```
-[warn] Not configured yet: FIREBASE_API_KEY, LABDDB_SERVICE_ACCOUNT
-       Sign-in and wallet routes will answer 503 until these are set.
-```
-
-That is deliberate — a half-configured server must not be able to spend money. The routes
-that depend on a missing secret answer `503` with a plain sentence naming the subsystem, and
-`GET /api/health` lists exactly what is absent.
+The health endpoint lists missing configuration.
 
 The `.env` loader is a tiny built-in: `KEY=VALUE` per line, `#` comments, optional
 surrounding quotes stripped. It never overrides a variable already set in the real

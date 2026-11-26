@@ -250,7 +250,8 @@ async function runTests() {
 
   const history = await auditLogger.getUserActivityHistory(ctx, 'user456');
   ok(history.ok === true && history.history.length === 1, 'getUserActivityHistory queries correctly');
-  ok(history.history[0].metadata.otp === '123456', 'metadata JSON parsed correctly');
+  ok(history.history[0].metadata.jobId === 'job_001', 'metadata JSON parsed correctly');
+  ok(history.history[0].metadata.otp === undefined, 'OTP omitted from free-form activity logs');
 
   // 3. Print Jobs Archiving & Status Updates
   console.log('\nPrint jobs archive:');

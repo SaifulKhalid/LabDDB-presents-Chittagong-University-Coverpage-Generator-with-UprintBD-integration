@@ -119,28 +119,7 @@
     var a = auth();
     if (a && a.user) return a.fetch('/api/print', { method: 'POST', body: payload });
 
-    return fetch(api('/api/print'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: payload,
-    }).then(function (res) {
-      return res.json().then(
-        function (data) {
-          if (!res.ok || !data.ok) {
-            var err = new Error(data.error || 'Bridge returned HTTP ' + res.status);
-            err.status = res.status;
-            err.data = data;
-            throw err;
-          }
-          return data;
-        },
-        function () {
-          var err = new Error('The bridge returned an unreadable response.');
-          err.status = res.status;
-          throw err;
-        }
-      );
-    });
+    return Promise.reject(Object.assign(new Error('Sign in to request a kiosk code.'), { status: 401 }));
   }
 
   /**
@@ -222,7 +201,7 @@
    */
   var printInFlight = false;
 
-  function requestPrint(opts) {
+  function requestPrint(opts, retryId) {
     opts = opts || {};
 
     if (printInFlight) {
@@ -245,44 +224,34 @@
     }
 
     var a = auth();
-    var gate = a && a.isConfigured() ? a.requireUser(opts.reason) : Promise.resolve(null);
+    if (!a || !a.isConfigured()) {
+      renderError('LabDDB sign-in is unavailable. Please reload before requesting a kiosk code.');
+      return Promise.resolve(null);
+    }
+    var gate = a.requireUser(opts.reason);
+    var requesterUid;
 
     printInFlight = true;
     // A stable id for this gesture: a double tap or a retried POST cannot mint
     // two OTPs and charge two holds for one document.
-    var clientJobId = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    var clientJobId = retryId || 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
     return gate
-      .then(function () {
-        var currentAuth = auth();
-        // Check DDB balance against the real price of this job (pages × copies ×
-        // mono/colour rate) before rendering the PDF. Every cover generator here
-        // is exactly one A4 page, so pages defaults to 1. The server re-checks
-        // the hold, but failing here saves a wasted render + upload for a print
-        // we already know cannot be held.
-        if (currentAuth && currentAuth.user) {
-          var wallet = currentAuth.wallet || { balance: 0, available: 0, reserved: 0 };
-          var available = typeof wallet.available === 'number' ? wallet.available : (wallet.balance || 0);
-          var needQuote = quote({ pages: opts.pages || 1, copies: opts.copies || 1, color: !!opts.color });
-          var need = needQuote.total;
-          if (available < need) {
-            printInFlight = false;
-            renderInsufficient({
-              available: available,
-              required: need,
-              reserved: wallet.reserved || 0,
-              pages: needQuote.pages,
-              copies: needQuote.copies,
-              color: !!opts.color
-            });
-            return null;
-          }
+      .then(function (user) {
+        requesterUid = user.uid;
+        return a.fetch('/api/uprint/account');
+      })
+      .then(function (account) {
+        if (!account.connected || account.status !== 'active') {
+          var err = new Error('Connect your personal UPrint account to get a kiosk code.');
+          err.data = { code: 'UPRINT_NOT_CONNECTED' };
+          throw err;
         }
-
         renderLoading('Rendering your page…');
         return elementToPdfBase64(el);
       })
       .then(function (pdfBase64) {
+        if (!a.user || a.user.uid !== requesterUid) throw Object.assign(new Error(), { cancelled: true });
         if (!pdfBase64) return null;
         renderLoading('Sending it to the kiosk…');
         return requestOtp(pdfBase64, {
@@ -297,8 +266,8 @@
         });
       })
       .then(function (data) {
-        if (!data) return null;
         printInFlight = false;
+        if (!data || !a.user || a.user.uid !== requesterUid) return null;
         renderSuccess(data, opts);
         if (a && a.refresh) a.refresh();
         return data;
@@ -315,6 +284,13 @@
         var status = err && err.status;
         var code = err && err.data && err.data.code;
 
+        if (['UPRINT_NOT_CONNECTED', 'UPRINT_AUTH_FAILED', 'UPRINT_SESSION_EXPIRED', 'UPRINT_CREDENTIAL_UNREADABLE'].includes(code)) {
+          renderError(err.message, function () {
+            hide();
+            a.openUprintSettings(function () { requestPrint(opts); });
+          }, 'Connect UPrint account');
+          return null;
+        }
         if (status === 402) {
           renderInsufficient(err.data || {});
           return null;
@@ -332,7 +308,7 @@
           }, 'Dismiss');
           return null;
         }
-        if (status === 409 || code === 'DUPLICATE') {
+        if (code === 'DUPLICATE') {
           renderError(
             'That page was already sent. Check your recent codes rather than paying twice.',
             function () {
@@ -352,13 +328,17 @@
         }
         if (status === 400) {
           renderError(err.message || 'Invalid print request parameters.', function () {
-            requestPrint(opts);
+            requestPrint(opts, clientJobId);
           }, 'Try again');
           return null;
         }
-        if (status === 502 || status === 503 || status === 500) {
-          renderError('Kiosk bridge error: ' + (err.message || 'Service unavailable') + '. Your balance was not charged.', function () {
-            requestPrint(opts);
+        if (code === 'UPRINT_OTP_RETRIEVAL_FAILED') {
+          renderError(err.message, function () { hide(); a.openWallet(); }, 'View my codes');
+          return null;
+        }
+        if (status >= 500) {
+          renderError(err.message || 'The print service is unavailable.', function () {
+            requestPrint(opts, clientJobId);
           }, 'Retry print');
           return null;
         }
@@ -425,11 +405,14 @@
   }
 
   // ---- History Storage Helper ----------------------------------------------
-  var STORAGE_KEY = 'uprint_recent_otps_v1';
+  function historyKey() {
+    var a = auth();
+    return a && a.user ? 'uprint_recent_otps_v2_' + a.user.uid : null;
+  }
   
   function getHistory() {
     try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+      return historyKey() ? JSON.parse(localStorage.getItem(historyKey()) || '[]') : [];
     } catch (e) {
       return [];
     }
@@ -437,6 +420,8 @@
 
   function saveToHistory(record) {
     try {
+      var key = historyKey();
+      if (!key) return;
       var list = getHistory();
       list.unshift({
         jobId: record.jobId || null,
@@ -453,7 +438,7 @@
       });
       // Keep latest 10
       list = list.slice(0, 10);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+      localStorage.setItem(key, JSON.stringify(list));
       updateHistoryBadge();
       if (global.updateHistoryUI) global.updateHistoryUI();
     } catch (e) {
@@ -496,10 +481,10 @@
     var STATUS_LABEL = {
       reserving: ['Creating…', 'pending'],
       reserved: ['Not printed yet', 'pending'],
-      printed: ['Printed · charged', 'done'],
-      expired: ['Expired · refunded', 'refunded'],
-      cancelled: ['Cancelled · refunded', 'refunded'],
-      failed: ['Failed · not charged', 'refunded'],
+      printed: ['Printed', 'done'],
+      expired: ['Expired', 'refunded'],
+      cancelled: ['Cancelled', 'refunded'],
+      failed: ['Failed', 'refunded'],
     };
 
     function statusChip(item) {
@@ -512,7 +497,7 @@
       }
       var pair = STATUS_LABEL[status] || [status, 'pending'];
       var extra = '';
-      if (status === 'printed' && job && job.price != null) extra = ' ৳' + job.price;
+      if (status === 'printed' && job && job.actualCost != null) extra = ' ৳' + job.actualCost;
       return '<span class="history-status history-status--' + pair[1] + '">' + esc(pair[0] + extra) + '</span>';
     }
 
@@ -605,7 +590,17 @@
     if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
     if (backdrop) backdrop.addEventListener('click', closeDrawer);
 
-    // Initial badge check
+    var previousUid;
+    if (auth()) auth().onChange(function (state) {
+      var uid = state.user && state.user.uid;
+      if (uid !== previousUid) {
+        previousUid = uid;
+        jobStatus = {};
+        closeDrawer();
+        hide();
+        renderList();
+      }
+    });
     updateHistoryBadge();
   }
 
@@ -663,7 +658,7 @@
         '<div class="spinner"></div>' +
         '<div class="modal-state-text">' +
         '<strong>' + esc(stage || 'Connecting to UprintBD Kiosk Bridge…') + '</strong><br/>' +
-        'Your balance is only charged once a page actually prints.' +
+        'Using your personal UPrint account.' +
         '</div>' +
         '</div>';
     }
@@ -728,7 +723,7 @@
 
         '<div class="otp-metrics-grid">' +
         '<div class="metric-item">' +
-        '<span class="metric-label">On Hold</span>' +
+        '<span class="metric-label">Estimated cost</span>' +
         '<span class="metric-val">৳' + esc(data.cost) + '</span>' +
         '</div>' +
         '<div class="metric-item">' +
@@ -749,10 +744,8 @@
         '</ol>' +
         '</div>' +
 
-        (auth() && auth().user
-          ? '<p class="wallet-hint" style="text-align:center;">৳' + esc(data.cost) +
-            ' is held, not spent. It becomes a charge only when the kiosk prints — ' +
-            'if you never use this code, the money returns to your balance by itself.</p>'
+        (data.uprint && data.uprint.email
+          ? '<p class="wallet-hint">UPrint account: ' + esc(data.uprint.email) + '</p>'
           : '');
     }
 
@@ -774,102 +767,15 @@
     }
   }
 
-  /**
-   * 402 or Low Balance — prompts user to recharge DDB balance with Admin WhatsApp & Call buttons.
-   */
   function renderInsufficient(info) {
     show();
-    info = info || {};
-    var need = Number(info.required) || 3;
-    var have = Number(info.available) || 0;
-    var held = Number(info.reserved) || 0;
-    var phone = '+8801516599675';
-    var cleanPhone = '8801516599675';
-    var waUrl = 'https://wa.me/' + cleanPhone + '?text=' + encodeURIComponent('Hi Admin, I want to recharge my LabDDB balance.');
-    var callUrl = 'tel:' + phone;
-
-    if (body) {
-      body.innerHTML =
-        '<div class="insufficient-panel">' +
-        '<div class="recharge-header-badge">' +
-        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>' +
-        '<span>Recharge DDB Balance</span>' +
-        '</div>' +
-
-        '<div class="wallet-hero">' +
-        '<div class="wallet-hero-amount">৳' + have + '</div>' +
-        '<div class="wallet-hero-label">Your Current DDB Balance · Minimum ৳' + need + ' required</div>' +
-        (held ? '<div class="wallet-hero-held">৳' + held + ' is held by unused codes</div>' : '') +
-        '</div>' +
-
-        '<div class="recharge-alert-box">' +
-        '<div style="font-weight:700; color:#b91c1c; display:flex; align-items:center; gap:6px; margin-bottom:4px;">' +
-        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>' +
-        '<span>Insufficient Balance to get OTP</span>' +
-        '</div>' +
-        '<div>Your DDB balance is less than ৳' + need + '. Please recharge your DDB balance manually with the admin to generate a kiosk print OTP.</div>' +
-        '</div>' +
-
-        '<div class="recharge-contact-group">' +
-        '<div class="recharge-contact-title">Contact Admin for Manual Recharge:</div>' +
-
-        '<div class="recharge-buttons-row">' +
-        '<a href="' + waUrl + '" target="_blank" rel="noopener noreferrer" class="btn-recharge-action btn-whatsapp" id="btnWaAdmin">' +
-        '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.301-.15-1.78-.878-2.056-.978-.276-.1-.476-.15-.676.15-.2.3-.777.978-.952 1.178-.175.2-.351.226-.652.075-.301-.15-1.272-.469-2.423-1.496-.896-.799-1.501-1.786-1.677-2.087-.175-.301-.019-.464.132-.614.135-.135.301-.351.451-.527.15-.175.2-.3.301-.501.1-.2.05-.376-.025-.526-.075-.15-.676-1.63-.927-2.232-.244-.585-.493-.506-.676-.515-.175-.01-.376-.01-.576-.01s-.526.075-.802.376c-.276.3-1.053 1.028-1.053 2.507s1.078 2.908 1.228 3.109c.15.2 2.122 3.24 5.141 4.544.718.31 1.279.496 1.716.635.722.23 1.378.197 1.897.12.578-.087 1.78-.727 2.03-1.43.25-.702.25-1.303.175-1.43-.075-.125-.276-.2-.576-.35zM12 2C6.477 2 2 6.477 2 12c0 1.891.524 3.66 1.434 5.176L2 22l4.981-1.39A9.957 9.957 0 0 0 12 22c5.523 0 10-4.477 10-10S17.523 2 12 2zm0 18.2a8.167 8.167 0 0 1-4.17-1.144l-.299-.178-3.093.863.876-3.008-.195-.313A8.163 8.163 0 0 1 3.8 12c0-4.522 3.678-8.2 8.2-8.2s8.2 3.678 8.2 8.2-3.678 8.2-8.2 8.2z"/></svg>' +
-        '<span>WhatsApp Admin</span>' +
-        '</a>' +
-
-        '<a href="' + callUrl + '" class="btn-recharge-action btn-call" id="btnCallAdmin">' +
-        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>' +
-        '<span>Call Admin</span>' +
-        '</a>' +
-        '</div>' +
-
-        '<div class="recharge-phone-box">' +
-        '<span>Admin Number: <strong>+880 1516-599675</strong></span>' +
-        '<button type="button" class="chip-btn" id="btnCopyAdminNum">Copy Number</button>' +
-        '</div>' +
-        '</div>' +
-
-        '<ol class="insufficient-steps">' +
-        '<li>Send bKash / Nagad to the Admin number (<strong>+8801516599675</strong>).</li>' +
-        '<li>Share your TrxID & Student Roll with the Admin via WhatsApp or Call.</li>' +
-        '<li>Your balance updates instantly — no need to reload.</li>' +
-        '</ol>' +
-
-        (held ? '<p class="wallet-hint">Have an unused code? Cancel it from your wallet and that ৳' + held + ' returns instantly.</p>' : '') +
-
-        '<div class="wallet-actions" style="margin-top:16px;">' +
-        '<button type="button" class="btn-small-action" id="insufWallet">Open my wallet</button>' +
-        '<button type="button" class="btn-small-action" id="insufClose">Close</button>' +
-        '</div>' +
-        '</div>';
-    }
-
-    var copyBtn = document.getElementById('btnCopyAdminNum');
-    if (copyBtn) {
-      copyBtn.onclick = function () {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText('+8801516599675');
-        }
-        copyBtn.textContent = 'Copied ✓';
-        showToast('Admin number (+8801516599675) copied to clipboard!', '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>');
-        setTimeout(function () {
-          copyBtn.textContent = 'Copy Number';
-        }, 1800);
-      };
-    }
-
-    var w = document.getElementById('insufWallet');
-    if (w) {
-      w.onclick = function () {
-        hide();
-        var a = auth();
-        if (a) a.openWallet();
-      };
-    }
-    var c = document.getElementById('insufClose');
-    if (c) c.onclick = hide;
+    if (!body) return;
+    body.innerHTML =
+      '<div class="insufficient-panel"><h3>Insufficient UPrint balance</h3>' +
+      '<p>Your UPrint account has ৳' + esc(info.balance) + '. This job requires ৳' + esc(info.required) + '.</p>' +
+      '<a href="https://uprintbd.com/uprint/dashboard/" target="_blank" rel="noopener noreferrer">Recharge at UPrint</a>' +
+      '<button type="button" class="btn-small-action" id="insufClose">Close</button></div>';
+    body.querySelector('#insufClose').onclick = hide;
   }
 
   function renderError(message, onRetry, retryLabel) {
@@ -883,7 +789,6 @@
         '</div>' +
         esc(message) +
         '</div>' +
-        '<div class="modal-state-text">Your balance was not charged.</div>' +
         (onRetry
           ? '<button type="button" class="otp-retry-btn" id="otpRetryBtn" style="margin-top:14px;">' +
             esc(retryLabel || 'Try Again') +
