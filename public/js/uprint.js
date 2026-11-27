@@ -837,8 +837,65 @@
     });
   }
 
+  function bindKioskControls(getPrintOptions, onPrinted) {
+    document.body.insertAdjacentHTML('beforeend', `
+  <dialog id="kioskOptions" class="app-dialog" aria-labelledby="kioskOptionsTitle">
+    <form method="dialog">
+      <h2 id="kioskOptionsTitle">Kiosk print options</h2>
+      <label class="form-label" for="copies">Copies</label>
+      <input class="form-input" type="number" id="copies" min="1" max="20" value="1" required />
+      <label class="form-label" for="colorMode">Colour mode</label>
+      <select class="form-input" id="colorMode">
+        <option value="mono">Black and white</option>
+        <option value="color">Colour</option>
+      </select>
+      <button class="btn btn-primary" type="submit">Done</button>
+    </form>
+  </dialog>
+    `);
+    var optionsDialog = document.getElementById('kioskOptions');
+    var copies = optionsDialog.querySelector('#copies');
+    var colorMode = optionsDialog.querySelector('#colorMode');
+    var printButtons = document.querySelectorAll('.kiosk-action');
+    function applyCopyLimit(pricing) {
+      if (pricing && Number(pricing.maxCopies) > 0) copies.max = pricing.maxCopies;
+    }
+    applyCopyLimit(global.LabDDB.pricing);
+    global.onPricingLoaded = applyCopyLimit;
+
+    document.querySelectorAll('[data-kiosk-options]').forEach(function (button) {
+      button.onclick = function () { optionsDialog.showModal(); };
+    });
+    printButtons.forEach(function (button) {
+      button.onclick = async function () {
+        if (!copies.checkValidity()) {
+          optionsDialog.showModal();
+          copies.reportValidity();
+          return;
+        }
+        var options = getPrintOptions();
+        options.copies = copies.valueAsNumber;
+        options.color = colorMode.value === 'color';
+        printButtons.forEach(function (item) { item.disabled = true; });
+        try {
+          if (button.hasAttribute('data-direct-print')) {
+            if (await global.openDirectPrint(options)) onPrinted();
+          } else {
+            var result = await global.Uprint.requestPrint(options);
+            if (result && result.otp) onPrinted();
+          }
+        } catch (err) {
+          showToast(err.message || 'Could not complete the print request.');
+        } finally {
+          printButtons.forEach(function (item) { item.disabled = false; });
+        }
+      };
+    });
+  }
+
   // Export module
   global.Uprint = {
+    bindKioskControls: bindKioskControls,
     elementToPdfBase64: elementToPdfBase64,
     formatCoverFilename: formatCoverFilename,
     requestOtp: requestOtp,

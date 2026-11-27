@@ -73,6 +73,7 @@
   --header-height: 64px;
   --header-height-mobile: 56px;
   --mobile-nav-height: 56px;
+  --mobile-nav-space: calc(var(--mobile-nav-height) + var(--safe-bottom) + var(--mobile-viewport-gap, 0px));
   --touch-target: 44px;
   --transition-smooth: all 0.22s cubic-bezier(0.4, 0, 0.2, 1);
   --transition-bounce: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -624,16 +625,26 @@ button {
 .mobile-nav {
   display: flex;
   position: fixed;
-  bottom: 0;
+  bottom: var(--mobile-viewport-gap, 0px);
   left: 0;
   right: 0;
-  height: var(--mobile-nav-height);
+  height: calc(var(--mobile-nav-height) + var(--safe-bottom));
   background: var(--bg-surface);
   border-top: 1px solid var(--border);
   z-index: 80;
-  padding-bottom: var(--safe-bottom);
+  padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
   box-shadow: var(--shadow-dock);
   transition: background-color 0.25s, border-color 0.25s;
+}
+
+@media screen and (max-width: 1023.98px) {
+  body:has(> .mobile-nav) {
+    padding-bottom: var(--mobile-nav-space);
+  }
+
+  #adminLock {
+    bottom: var(--mobile-nav-space);
+  }
 }
 
 .mobile-nav-item {
@@ -1097,7 +1108,7 @@ button {
   flex-shrink: 0;
   position: relative;
   z-index: 30;
-  padding: 10px 14px calc(var(--mobile-nav-height) + 10px + var(--safe-bottom));
+  padding: 10px 14px;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -1338,7 +1349,7 @@ button {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 16px 8px calc(var(--mobile-nav-height) + 72px + var(--safe-bottom));
+  padding: 16px 8px 72px;
   background-image: 
     linear-gradient(var(--blueprint-grid) 1px, transparent 1px),
     linear-gradient(90deg, var(--blueprint-grid) 1px, transparent 1px);
@@ -1359,7 +1370,7 @@ button {
 /* Floating Mobile Preview Action Dock */
 .preview-floating-dock {
   position: absolute;
-  bottom: calc(var(--mobile-nav-height) + 12px + var(--safe-bottom));
+  bottom: 12px;
   left: 14px;
   right: 14px;
   background: rgba(15, 23, 42, 0.88);
@@ -1944,7 +1955,7 @@ button {
 /* Toast Notifications */
 .toast-container {
   position: fixed;
-  bottom: calc(var(--mobile-nav-height) + 16px + var(--safe-bottom));
+  bottom: calc(var(--mobile-nav-space) + 16px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 1100;
@@ -1979,7 +1990,7 @@ button {
    ADMIN PANEL STYLES (Mobile-First Base)
    =========================================================================== */
 .admin-wrapper {
-  padding: 16px 14px calc(var(--mobile-nav-height) + 24px + var(--safe-bottom));
+  padding: 16px 14px 24px;
   height: 100%;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -2016,22 +2027,6 @@ button {
   color: var(--text-secondary);
   margin-top: 4px;
   line-height: 1.45;
-}
-
-.admin-top-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  flex-wrap: wrap;
-}
-
-.admin-top-actions .btn-small-action {
-  flex: 1 1 auto;
-  justify-content: center;
-  min-height: 40px;
-  padding: 8px 12px;
-  font-size: 12.5px;
 }
 
 /* Metric Cards Grid */
@@ -2346,31 +2341,6 @@ button {
   min-width: 0;
 }
 
-.btn-icon-danger {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--danger-light);
-  color: var(--danger);
-  border: none;
-  cursor: pointer;
-  transition: var(--transition-smooth);
-}
-
-.btn-icon-danger.fm-remove-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-}
-
-.btn-icon-danger:hover {
-  background: var(--danger);
-  color: #ffffff;
-}
-
 .btn-outline-dashed {
   width: 100%;
   padding: 10px 14px;
@@ -2601,6 +2571,98 @@ button {
   max-height: min(78vh, 620px);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+.app-header .header-inner { min-height: var(--header-height-mobile); }
+.account-chip { white-space: nowrap; }
+.account-chip .account-avatar { flex-shrink: 0; }
+.uprint-account-card {
+  padding: 16px;
+  margin-bottom: 18px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-md);
+  background: var(--primary-light);
+}
+.uprint-account-card p, .wallet-hint, .wallet-identity {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.uprint-account-card .btn { margin-top: 10px; }
+.wallet-actions { margin-top: 14px; }
+.wallet-identity { margin-top: 8px; }
+.saved-roll-form .form-input { min-width: 0; }
+#uprintConnectForm { display: grid; gap: 12px; margin: 14px 0; }
+.app-header .mobile-report-issue { display: none; }
+@media screen and (max-width: 768px) {
+  .app-header .mobile-report-issue { display: inline-flex; }
+  .app-header .nav-admin-btn { display: none; }
+  .header-actions { gap: 4px; }
+}
+@media screen and (min-width: 961px) {
+  .app-header .header-inner { height: 100%; }
+}
+
+.app-dialog {
+  width: min(420px, calc(100% - 28px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  margin: auto;
+  padding: 24px;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+.app-dialog::backdrop { background: rgba(10, 24, 43, .56); }
+.app-dialog h2 { font: 700 21px/1.25 var(--font-display); margin-bottom: 16px; }
+.app-dialog .form-label { display: block; margin: 12px 0 4px; }
+.app-dialog .form-label .form-input { display: block; margin-top: 4px; }
+.app-dialog textarea { height: auto; resize: vertical; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.dialog-actions .dock-btn { flex: 0 1 auto; padding: 0 16px; }
+.dialog-status, .direct-warning p { margin-top: 10px; font-size: 14px; overflow-wrap: anywhere; }
+.app-dialog [hidden], #olderIssues[hidden] { display: none; }
+#kioskOptions .btn { width: 100%; margin-top: 16px; }
+.remember-printer { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; }
+.direct-warning { padding: 14px; border-radius: var(--radius-sm); border: 1px solid var(--warning); background: var(--bg-input); }
+.reported-issue { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.reported-issue header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.reported-issue header span { font-size: 12px; color: var(--text-secondary); }
+.reported-issue p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+#olderIssues { margin-top: 12px; }
+
+.kiosk-action-row { display: grid; grid-template-columns: 1fr 1fr 44px; gap: 8px; }
+.kiosk-dock .kiosk-action {
+  color: white; background: var(--cu-navy); border-color: var(--cu-navy);
+}
+.kiosk-dock .kiosk-action:hover { color: white; background: var(--cu-navy-dark); }
+.kiosk-dock .kiosk-info, .kiosk-dock .dock-secondary-row .dock-btn, .kiosk-dock .float-action-btn {
+  background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.kiosk-dock .kiosk-info { font-size: 19px; }
+.preview-floating-dock.kiosk-dock { flex-wrap: wrap; background: var(--bg-surface); border-radius: var(--radius-md); }
+.preview-floating-dock .kiosk-action-row { width: 100%; }
+.experiment-paper .faculty-pair { display: table; width: 100%; table-layout: fixed; }
+.experiment-paper .faculty-pair .faculty-block {
+  display: table-cell;
+  width: 50%;
+  padding: 3px 9px;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.experiment-paper .faculty-pair .faculty-block + .faculty-block { border-left: 1px solid #aaa; }
+.experiment-paper .faculty-block, .experiment-paper .student-table td.student-info { font-weight: 400; }
+.experiment-paper .student-table .cell-header { text-align: left; }
+@media screen and (max-width: 380px) {
+  .app-header .brand-text { display: none; }
+  .workstation-toolbar #toolEditBtn { display: none; }
+}
+@media screen and (max-width: 960px) {
+  .preview-panel:has(.kiosk-dock) .preview-canvas-viewport { padding-bottom: 124px; }
 }
 
 .signin-lead p {
@@ -3291,14 +3353,9 @@ button {
 
   .faculty-form-row {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
     align-items: flex-start;
-  }
-
-  .btn-icon-danger.fm-remove-btn {
-    position: static;
-    margin-top: 2px;
   }
 
   .console-grid {
@@ -3341,15 +3398,6 @@ button {
 
   .admin-title-group h1 {
     font-size: 24px;
-  }
-
-  .admin-top-actions {
-    width: auto;
-  }
-
-  .admin-top-actions .btn-small-action {
-    flex: initial;
-    min-height: auto;
   }
 
   .admin-metrics-grid {
@@ -3537,6 +3585,7 @@ button {
   .history-drawer,
   .drawer-backdrop,
   .modal-overlay,
+  .app-dialog,
   .toast-container,
   .hint-empty,
   .header-nav-tools,

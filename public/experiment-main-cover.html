@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#037d73" />
   <meta name="description" content="Generate official University of Chittagong combined and main lab report cover pages with real-time course data, student auto-fill, and one-tap UprintBD printing." />
   <meta name="keywords" content="University of Chittagong, CU Main Cover Page, Lab Report Main Cover, LabDDB, UprintBD, CU Engineering" />
@@ -160,83 +160,18 @@
           </div>
         </section>
 
-        <!-- Card 3: Print & Kiosk Settings -->
-        <section class="form-card">
-          <div class="card-header">
-            <div class="card-icon-pill">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="6 9 6 2 18 2 18 9"></polyline>
-                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-                <rect x="6" y="14" width="12" height="8"></rect>
-              </svg>
-            </div>
-            <div class="card-header-titles">
-              <h2 class="card-title">Kiosk Print Options</h2>
-              <p class="card-desc">Configure copies &amp; colour mode</p>
-            </div>
-          </div>
-
-          <div class="card-body">
-            <div class="print-config-grid">
-              <!-- Copies Stepper -->
-              <div class="config-col">
-                <label class="form-label">Copies</label>
-                <div class="stepper-wrap">
-                  <button type="button" class="stepper-btn" id="decCopies" aria-label="Decrease copies">−</button>
-                  <input type="number" id="copies" class="stepper-input" min="1" max="20" value="1" readonly />
-                  <button type="button" class="stepper-btn" id="incCopies" aria-label="Increase copies">+</button>
-                </div>
-              </div>
-
-              <!-- Colour Mode Picker -->
-              <div class="config-col">
-                <label class="form-label">Colour Mode</label>
-                <div class="segmented-control" id="colorModeToggle">
-                  <button type="button" class="seg-btn active" data-value="mono">
-                    <span>B&amp;W</span>
-                    <span class="rate-tag">3 ৳</span>
-                  </button>
-                  <button type="button" class="seg-btn" data-value="color">
-                    <span>Colour</span>
-                    <span class="rate-tag">5 ৳</span>
-                  </button>
-                </div>
-                <input type="hidden" id="colorMode" value="mono" />
-              </div>
-            </div>
-
-            <!-- Dynamic Cost Calculator Bar -->
-            <div class="cost-summary-bar">
-              <div class="cost-breakdown">
-                <span class="cost-calc-text" id="costCalcText">1 page × 1 copy (B&amp;W)</span>
-                <span class="cost-total-tag" id="costTotalTag">Total: 3 BDT</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
         <!-- Hidden legacy button for programmatic triggers -->
         <button type="button" id="generateBtn" style="display: none;">Generate Cover Page</button>
 
       </div> <!-- /panel-scroll-content -->
 
       <!-- Action Dock -->
-      <div class="action-dock">
-        <!-- Main Kiosk OTP CTA Button -->
-        <button type="button" class="btn-cta-otp" id="otpBtn">
-          <div class="btn-cta-glow"></div>
-          <div class="btn-cta-content">
-            <span class="cta-icon-zap">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-              </svg>
-            </span>
-            <div class="cta-text-group">
-              <span class="cta-main-title">Get Uprint Kiosk OTP</span>
-              <span class="cta-sub-title">1-Click instant code for campus kiosks</span>
-            </div>
-          </div>
-        </button>
+      <div class="action-dock kiosk-dock">
+        <div class="kiosk-action-row">
+          <button type="button" class="dock-btn kiosk-action" id="otpBtn">Uprint OTP</button>
+          <button type="button" class="dock-btn kiosk-action" data-direct-print>Uprint Direct</button>
+          <button type="button" class="dock-btn kiosk-info" data-kiosk-options aria-label="Kiosk print options" title="Kiosk print options">ⓘ</button>
+        </div>
 
         <!-- Secondary Action Buttons Bar -->
         <div class="dock-secondary-row">
@@ -410,13 +345,12 @@
       </div> <!-- /preview-canvas-viewport -->
 
       <!-- Floating Mobile Preview Action Dock -->
-      <div class="preview-floating-dock" id="previewFloatingDock">
-        <button type="button" class="float-cta-otp" id="floatOtpBtn" title="Get Instant Kiosk OTP">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-          </svg>
-          <span>Get Kiosk OTP</span>
-        </button>
+      <div class="preview-floating-dock kiosk-dock" id="previewFloatingDock">
+        <div class="kiosk-action-row">
+          <button type="button" class="dock-btn kiosk-action" id="floatOtpBtn">Uprint OTP</button>
+          <button type="button" class="dock-btn kiosk-action" data-direct-print>Uprint Direct</button>
+          <button type="button" class="dock-btn kiosk-info" data-kiosk-options aria-label="Kiosk print options" title="Kiosk print options">ⓘ</button>
+        </div>
         <button type="button" class="float-action-btn" id="floatPdfBtn" title="Download PDF">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -453,12 +387,12 @@
       <span class="footer-stat-badge" id="footerStatBadge"><span id="coverpageLiveCount">⚡ Live CU Synced</span></span>
     </div>
     <div class="footer-right">
-      <a href="https://github.com/SaifulKhalid/LabDDB-presents-Chittagong-University-Coverpage-Generator-with-UprintBD-integration/issues" target="_blank" rel="noopener" class="footer-link" title="Report an issue or provide feedback">
+      <button type="button" id="reportIssueBtn" class="footer-link">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
         </svg>
         <span>Report Issue</span>
-      </a>
+      </button>
     </div>
   </footer>
 
@@ -565,7 +499,10 @@
   <!-- Core JavaScript Modules -->
   <script src="js/nav.js"></script>
   <script src="js/uprint.js"></script>
+  <script src="js/mobile-nav.js"></script>
   <script src="js/labddb-auth.js"></script>
+  <script src="js/report-issue.js"></script>
+  <script src="js/direct-print.js"></script>
   <script src="js/experiment-main-cover.js"></script>
 </body>
 </html>

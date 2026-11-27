@@ -11,12 +11,11 @@
   // ---- Cached DOM Element Map -----------------------------------------------
   var el = {};
   var elementIds = [
-    'appLayout', 'courseSelect', 'indexPage', 'indexRows', 'copies', 'colorMode',
-    'editBtn', 'toolEditBtn', 'printBtn', 'pdfBtn', 'otpBtn', 'previewScale',
+    'appLayout', 'courseSelect', 'indexPage', 'indexRows',
+    'editBtn', 'toolEditBtn', 'printBtn', 'pdfBtn', 'previewScale',
     'emptyHint', 'previewContainer', 'bridgeDot', 'bridgeText', 'themeToggleBtn',
     'historyBtn', 'historyCount', 'historyDrawer', 'historyDrawerBackdrop',
     'historyDrawerClose', 'historyList', 'tabEditor', 'tabPreview', 'mobileTabs',
-    'decCopies', 'incCopies', 'colorModeToggle', 'costCalcText', 'costTotalTag',
     'zoomOutBtn', 'zoomInBtn', 'zoomLevelBtn', 'editIndicator', 'mobileReturnEditorBtn'
   ];
 
@@ -402,32 +401,6 @@
     }
   }
 
-  // ---- Cost Calculation & Copies --------------------------------------------
-  // Rates come from the server (/api/config) via Uprint.quote, so the admin can
-  // change prices without a redeploy and the quote here always matches the charge.
-  function updateCost() {
-    if (!global.Uprint || !global.Uprint.quote) return;
-    var mode = el.colorMode ? el.colorMode.value : 'mono';
-    var q = Uprint.quote({
-      pages: 1,
-      copies: el.copies ? el.copies.value : 1,
-      color: mode === 'color',
-    });
-
-    if (el.costCalcText) {
-      el.costCalcText.textContent =
-        q.pages + ' page × ' + q.copies + ' copy (' +
-        (mode === 'color' ? 'Colour' : 'B&W') + ' @ ' + q.unitPrice + '৳)';
-    }
-    if (el.costTotalTag) {
-      el.costTotalTag.textContent = 'Total: ' + q.total + ' ' + q.currency;
-    }
-  }
-
-  global.onPricingLoaded = function () {
-    updateCost();
-  };
-
   // ---- PDF & Print Handlers ------------------------------------------------
   function getIndexFilename() {
     var dept = currentCourse ? currentCourse.department : 'EEE';
@@ -497,38 +470,20 @@
     window.print();
   }
 
-  function handleOtp() {
+  function printOptions() {
     if (editing) toggleInlineEdit();
-
-    var code = (currentCourse && currentCourse.courseCode) ? currentCourse.courseCode : 'Lab';
-    var filename = getIndexFilename();
-
-    if (el.otpBtn) el.otpBtn.disabled = true;
-    var floatOtp = document.getElementById('floatOtpBtn');
-    if (floatOtp) floatOtp.disabled = true;
-
-    Uprint.requestPrint({
+    return {
       element: el.indexPage,
-      filename: filename,
-      copies: parseInt(el.copies ? el.copies.value : '1', 10) || 1,
-      color: (el.colorMode ? el.colorMode.value : 'mono') === 'color',
+      filename: getIndexFilename(),
       tool: 'experiment-index',
       title: 'Lab Report Index Table',
-      courseCode: code,
+      courseCode: currentCourse ? currentCourse.courseCode : 'Lab',
       roll: '',
       validate: function () {
         if (!currentCourse) return 'Pick a course first.';
         return null;
       },
-    }).then(function (res) {
-      if (el.otpBtn) el.otpBtn.disabled = false;
-      if (floatOtp) floatOtp.disabled = false;
-      if (res && res.otp) incCoverCounter();
-    }).catch(function (err) {
-      if (el.otpBtn) el.otpBtn.disabled = false;
-      if (floatOtp) floatOtp.disabled = false;
-      console.warn('[experiment-index] OTP request finished with error:', err && err.message);
-    });
+    };
   }
 
   // ---- Event Bindings & Init ------------------------------------------------
@@ -540,39 +495,7 @@
       });
     }
 
-    // Copies Stepper
-    if (el.incCopies && el.copies) {
-      el.incCopies.addEventListener('click', function () {
-        var v = parseInt(el.copies.value, 10) || 1;
-        if (v < 20) {
-          el.copies.value = v + 1;
-          updateCost();
-        }
-      });
-    }
-    if (el.decCopies && el.copies) {
-      el.decCopies.addEventListener('click', function () {
-        var v = parseInt(el.copies.value, 10) || 1;
-        if (v > 1) {
-          el.copies.value = v - 1;
-          updateCost();
-        }
-      });
-    }
-
-    // Color Toggle
-    if (el.colorModeToggle) {
-      el.colorModeToggle.addEventListener('click', function (e) {
-        var btn = e.target.closest('.seg-btn');
-        if (!btn) return;
-        el.colorModeToggle.querySelectorAll('.seg-btn').forEach(function (b) {
-          b.classList.remove('active');
-        });
-        btn.classList.add('active');
-        if (el.colorMode) el.colorMode.value = btn.getAttribute('data-value');
-        updateCost();
-      });
-    }
+    Uprint.bindKioskControls(printOptions, incCoverCounter);
 
     // Direct PDF Button
     if (el.pdfBtn) el.pdfBtn.addEventListener('click', handlePdf);
@@ -584,15 +507,11 @@
     if (el.editBtn) el.editBtn.addEventListener('click', toggleInlineEdit);
     if (el.toolEditBtn) el.toolEditBtn.addEventListener('click', toggleInlineEdit);
 
-    // ⚡ UprintBD Kiosk OTP Button
-    if (el.otpBtn) el.otpBtn.addEventListener('click', handleOtp);
 
     // Floating Mobile Preview Action Dock
-    var floatOtp = document.getElementById('floatOtpBtn');
     var floatPdf = document.getElementById('floatPdfBtn');
     var floatPrint = document.getElementById('floatPrintBtn');
     var floatEdit = document.getElementById('floatEditBtn');
-    if (floatOtp) floatOtp.addEventListener('click', handleOtp);
     if (floatPdf) floatPdf.addEventListener('click', handlePdf);
     if (floatPrint) floatPrint.addEventListener('click', handlePrint);
     if (floatEdit) floatEdit.addEventListener('click', toggleInlineEdit);
@@ -643,7 +562,6 @@
     }
 
     initFirebaseRealtime();
-    updateCost();
     if (global.Uprint && global.Uprint.bindBridgeBadge) {
       global.Uprint.bindBridgeBadge(el.bridgeDot, el.bridgeText, 60000);
     }

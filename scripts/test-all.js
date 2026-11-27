@@ -14,9 +14,11 @@ const suites = [
   'scripts/test-ledger.js',
   'scripts/test-domain.js',
   'scripts/test-provider.js',
+  'scripts/test-direct-print.js',
   'scripts/test-reconcile.js',
   'scripts/test-audit.js',
   'scripts/test-catalogue-defaults.js',
+  'scripts/test-catalogue-backup.js',
 ];
 
 console.log('============================================================');

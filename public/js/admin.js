@@ -255,7 +255,6 @@
         '  </div>' +
         '  <div class="item-card-actions">' +
         '    <button type="button" class="btn-small-action edit-course-trigger" data-code="' + esc(code) + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>Edit</button>' +
-        '    <button type="button" class="btn-small-action danger delete-course-trigger" data-code="' + esc(code) + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>Delete</button>' +
         '  </div>' +
         '</div>';
     });
@@ -270,12 +269,6 @@
       });
     });
 
-    container.querySelectorAll('.delete-course-trigger').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var code = this.getAttribute('data-code');
-        deleteCourse(code);
-      });
-    });
   }
 
   // Official Chittagong University Faculties & 48 Departments
@@ -478,7 +471,7 @@
 
     row.innerHTML =
       '<div class="fm-field-col">' +
-        '<input type="text" class="form-input fm-name" placeholder="Faculty Name (e.g. Dr. Md. Rahman)" value="' + esc(f.name || '') + '" required />' +
+        '<input type="text" class="form-input fm-name" placeholder="Faculty Name (e.g. Dr. Md. Rahman)" value="' + esc(f.name || '') + '" />' +
       '</div>' +
       '<div class="fm-field-col">' +
         '<select class="form-input fm-desig-select">' + desigInfo.html + '</select>' +
@@ -487,8 +480,7 @@
       '<div class="fm-field-col">' +
         '<select class="form-input fm-dept-select">' + deptInfo.html + '</select>' +
         '<input type="text" class="form-input fm-dept-custom" placeholder="Type dept (e.g. Dept. of ME)" value="' + esc(deptInfo.customVal) + '" style="margin-top:6px; display:' + (deptInfo.isOther ? 'block' : 'none') + ';" />' +
-      '</div>' +
-      '<button type="button" class="btn-icon-danger fm-remove-btn" title="Remove faculty member">✕</button>';
+      '</div>';
 
     var desigSelect = row.querySelector('.fm-desig-select');
     var desigCustom = row.querySelector('.fm-desig-custom');
@@ -513,9 +505,6 @@
       }
     });
 
-    row.querySelector('.fm-remove-btn').addEventListener('click', function () {
-      if (row.parentNode) row.parentNode.removeChild(row);
-    });
     return row;
   }
 
@@ -772,15 +761,6 @@
       });
     }
 
-    var deleteBtn = qs('deleteCurrentCourseBtn');
-    if (deleteBtn) {
-      deleteBtn.addEventListener('click', function () {
-        if (currentEditCourseKey) {
-          deleteCourse(currentEditCourseKey);
-        }
-      });
-    }
-
     // Sub-manager: Add Experiment
     var addExpForm = qs('addExperimentForm');
     if (addExpForm) {
@@ -791,17 +771,24 @@
         var title = qs('newExpTitle').value.trim();
         if (!num || !title) return;
 
-        var curExps = coursesData[currentEditCourseKey].experiments || [];
-        var updatedExps = curExps.concat([{ num: num, title: title }]);
-
-        db.ref('cvr3_courses/' + currentEditCourseKey + '/experiments').set(updatedExps).then(function () {
+        var courseKey = currentEditCourseKey;
+        db.ref('cvr3_courses/' + courseKey + '/experiments').transaction(function (items) {
+          var updated = Object.assign({}, items);
+          var next = Object.keys(updated).reduce(function (max, key) {
+            return /^\d+$/.test(key) ? Math.max(max, Number(key) + 1) : max;
+          }, 0);
+          updated[next] = { num: num, title: title };
+          return updated;
+        }).then(function () {
           showToast('Experiment ' + num + ' added!', '✓');
           auditCatalogueAction('EXPERIMENT_CREATED', { type: 'experiment', id: num }, {
-            courseCode: currentEditCourseKey,
+            courseCode: courseKey,
             num: num,
             title: title,
           });
           addExpForm.reset();
+        }).catch(function (err) {
+          showToast('Could not add experiment: ' + err.message, '❌');
         });
       });
     }
@@ -839,45 +826,85 @@
     }
   }
 
+  function editCatalogueItem(code, key, isExperiment) {
+    var group = isExperiment ? 'experiments' : 'assignments';
+    var original = coursesData[code][group][key];
+    var dialog = qs('catalogueItemDialog');
+    var form = qs('catalogueItemForm');
+    var fields = form.elements;
+    var status = form.querySelector('[role="status"]');
+    var save = form.querySelector('[type="submit"]');
+    qs('itemEditTitle').textContent = isExperiment ? 'Edit experiment' : 'Edit assignment';
+    qs('itemDateLabel').hidden = isExperiment;
+    fields.number.value = isExperiment ? (original.num || Number(key) + 1) : (original.assignmentNumber || '');
+    fields.title.value = isExperiment ? (original.title || original.expTitle || '') : (original.assignmentTitle || '');
+    fields.date.value = original.submissionDate || '';
+    status.textContent = '';
+    save.disabled = false;
+    qs('cancelItemEdit').onclick = function () { dialog.close(); };
+    dialog.oncancel = function (event) { if (save.disabled) event.preventDefault(); };
+    form.onsubmit = async function (event) {
+      event.preventDefault();
+      var num = fields.number.value.trim();
+      var title = fields.title.value.trim();
+      if (!num || !title) {
+        status.textContent = 'Enter a number and a title.';
+        return;
+      }
+      save.disabled = qs('cancelItemEdit').disabled = true;
+      var updates = isExperiment ? { num: num, title: title } : {
+        assignmentNumber: num, assignmentTitle: title, submissionDate: fields.date.value,
+        updatedAt: firebase.database.ServerValue.TIMESTAMP, updatedBy: getEditorIdentity(),
+      };
+      try {
+        var result = await db.ref('cvr3_courses/' + code + '/' + group + '/' + key).transaction(function (item) {
+          if (!item || Object.keys(updates).some(function (field) { return item[field] !== original[field]; })) return;
+          return Object.assign({}, item, updates);
+        });
+        if (!result.committed) {
+          status.textContent = 'This item changed. Reopen it to edit the latest version.';
+          return;
+        }
+        auditCatalogueAction(isExperiment ? 'EXPERIMENT_UPDATED' : 'ASSIGNMENT_UPDATED',
+          { type: isExperiment ? 'experiment' : 'assignment', id: isExperiment ? num : key },
+          { courseCode: code, num: num, title: title });
+        dialog.close();
+        showToast('Changes saved.', '✓');
+      } catch (err) {
+        status.textContent = err.message;
+      } finally {
+        save.disabled = qs('cancelItemEdit').disabled = false;
+      }
+    };
+    dialog.showModal();
+  }
+
   function renderCourseExperimentsList(code, exps) {
     var tbody = qs('courseExperimentsList');
     if (!tbody) return;
 
-    if (!exps.length) {
+    var keys = Object.keys(exps || {}).filter(function (key) { return exps[key]; });
+    if (!keys.length) {
       tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: var(--text-muted);">No experiments added yet. Use form below to add.</td></tr>';
       return;
     }
 
     var html = '';
-    exps.forEach(function (exp, idx) {
-      var num = exp.num || (idx + 1);
+    keys.forEach(function (key, index) {
+      var exp = exps[key];
+      var num = exp.num || (index + 1);
       var title = exp.title || exp.expTitle || 'Experiment ' + num;
       html +=
         '<tr>' +
         '  <td data-label="Exp No"><strong>' + esc(num) + '</strong></td>' +
         '  <td data-label="Experiment Title">' + esc(title) + '</td>' +
-        '  <td data-label="Action" style="text-align: right;"><button type="button" class="btn-small-action danger delete-exp-btn" data-idx="' + idx + '">✕ Delete</button></td>' +
+        '  <td data-label="Action" style="text-align: right;"><button type="button" class="btn-small-action edit-exp-btn" data-idx="' + esc(key) + '">Edit</button></td>' +
         '</tr>';
     });
 
     tbody.innerHTML = html;
-    tbody.querySelectorAll('.delete-exp-btn').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var idx = parseInt(this.getAttribute('data-idx'), 10);
-        var curExps = (coursesData[code] && coursesData[code].experiments) ? [...coursesData[code].experiments] : [];
-        var exp = curExps[idx] || {};
-        var expNum = exp.num || (idx + 1);
-        if (confirm('Delete Experiment ' + expNum + ' from ' + code + '? This affects all users using this course information.')) {
-          curExps.splice(idx, 1);
-          db.ref('cvr3_courses/' + code + '/experiments').set(curExps).then(function () {
-            showToast('Experiment removed', '✓');
-            auditCatalogueAction('EXPERIMENT_DELETED', { type: 'experiment', id: String(expNum) }, {
-              courseCode: code,
-              idx: idx,
-            });
-          });
-        }
-      });
+    tbody.querySelectorAll('.edit-exp-btn').forEach(function (btn) {
+      btn.onclick = function () { editCatalogueItem(code, btn.dataset.idx, true); };
     });
   }
 
@@ -899,44 +926,14 @@
         '  <td data-label="No"><strong>' + esc(a.assignmentNumber || '—') + '</strong></td>' +
         '  <td data-label="Assignment Title">' + esc(a.assignmentTitle || 'Untitled') + '</td>' +
         '  <td data-label="Submission Date">' + esc(a.submissionDate || '—') + '</td>' +
-        '  <td data-label="Action" style="text-align: right;"><button type="button" class="btn-small-action danger delete-assign-btn" data-id="' + aId + '">✕ Delete</button></td>' +
+        '  <td data-label="Action" style="text-align: right;"><button type="button" class="btn-small-action edit-assign-btn" data-id="' + esc(aId) + '">Edit</button></td>' +
         '</tr>';
     });
 
     tbody.innerHTML = html;
-    tbody.querySelectorAll('.delete-assign-btn').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var aId = this.getAttribute('data-id');
-        var a = (assignmentsObj && assignmentsObj[aId]) || {};
-        var aNum = a.assignmentNumber || aId;
-        if (confirm('Delete Assignment ' + aNum + ' from ' + code + '? This affects all users using this course information.')) {
-          db.ref('cvr3_courses/' + code + '/assignments/' + aId).remove().then(function () {
-            showToast('Assignment deleted', '✓');
-            auditCatalogueAction('ASSIGNMENT_DELETED', { type: 'assignment', id: aId }, {
-              courseCode: code,
-            });
-          });
-        }
-      });
+    tbody.querySelectorAll('.edit-assign-btn').forEach(function (btn) {
+      btn.onclick = function () { editCatalogueItem(code, btn.dataset.id, false); };
     });
-  }
-
-  function deleteCourse(code) {
-    if (confirm('Delete Course ' + code + '? This affects all users using this course information.')) {
-      db.ref('cvr3_courses/' + code).remove().then(function () {
-        showToast('Course ' + code + ' deleted!', '✓');
-        auditCatalogueAction('COURSE_DELETED', { type: 'course', id: code }, {
-          courseCode: code,
-        });
-        if (currentEditCourseKey === code) {
-          currentEditCourseKey = null;
-          var form = qs('editCourseForm');
-          if (form) form.style.display = 'none';
-        }
-      }).catch(function (err) {
-        showToast('Delete failed: ' + err.message, '❌');
-      });
-    }
   }
 
   // ---- STUDENTS TAB ---------------------------------------------------------
@@ -988,7 +985,6 @@
         '  </div>' +
         '  <div class="item-card-actions">' +
         '    <button type="button" class="btn-small-action edit-student-trigger" data-roll="' + esc(roll) + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>Edit</button>' +
-        '    <button type="button" class="btn-small-action danger delete-student-trigger" data-roll="' + esc(roll) + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>Delete</button>' +
         '  </div>' +
         '</div>';
     });
@@ -1002,12 +998,6 @@
       });
     });
 
-    container.querySelectorAll('.delete-student-trigger').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var roll = this.getAttribute('data-roll');
-        deleteStudent(roll);
-      });
-    });
   }
 
   function initAddStudent() {
@@ -1154,30 +1144,6 @@
       });
     }
 
-    var deleteBtn = qs('deleteStudentBtn');
-    if (deleteBtn) {
-      deleteBtn.addEventListener('click', function () {
-        if (currentEditStudentKey) {
-          deleteStudent(currentEditStudentKey);
-        }
-      });
-    }
-  }
-
-  function deleteStudent(roll) {
-    if (confirm('Delete student ' + roll + '? This affects all users looking up this student.')) {
-      db.ref('students/' + roll).remove().then(function () {
-        showToast('Student ' + roll + ' deleted', '✓');
-        auditCatalogueAction('STUDENT_DELETED', { type: 'student', id: roll }, {
-          roll: roll,
-        });
-        if (currentEditStudentKey === roll) {
-          currentEditStudentKey = null;
-          var form = qs('editStudentForm');
-          if (form) form.style.display = 'none';
-        }
-      });
-    }
   }
 
   // ---- GLOBAL ASSIGNMENTS MASTER VIEW ---------------------------------------
@@ -1226,80 +1192,14 @@
         '  <td data-label="No"><strong>' + esc(r.assignNum) + '</strong></td>' +
         '  <td data-label="Title">' + esc(r.assignTitle) + '</td>' +
         '  <td data-label="Submission Date">' + esc(r.subDate) + '</td>' +
-        '  <td data-label="Action" style="text-align: right;"><button type="button" class="btn-small-action danger delete-global-assign-btn" data-course="' + esc(r.courseKey) + '" data-assign="' + esc(r.assignId) + '">✕ Delete</button></td>' +
+        '  <td data-label="Action" style="text-align: right;"><button type="button" class="btn-small-action edit-global-assign-btn" data-course="' + esc(r.courseKey) + '" data-assign="' + esc(r.assignId) + '">Edit</button></td>' +
         '</tr>';
     });
 
     tbody.innerHTML = html;
-    tbody.querySelectorAll('.delete-global-assign-btn').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var cKey = this.getAttribute('data-course');
-        var aId = this.getAttribute('data-assign');
-        if (confirm('Delete Assignment from ' + cKey + '? This affects all users using this course information.')) {
-          db.ref('cvr3_courses/' + cKey + '/assignments/' + aId).remove().then(function () {
-            showToast('Assignment deleted', '✓');
-            auditCatalogueAction('ASSIGNMENT_DELETED', { type: 'assignment', id: aId }, {
-              courseCode: cKey,
-            });
-          });
-        }
-      });
+    tbody.querySelectorAll('.edit-global-assign-btn').forEach(function (btn) {
+      btn.onclick = function () { editCatalogueItem(btn.dataset.course, btn.dataset.assign, false); };
     });
-  }
-
-  // ---- BACKUP & RESTORE -----------------------------------------------------
-  function initBackupRestore() {
-    var backupBtn = qs('backupDataBtn');
-    var restoreBtn = qs('restoreDataBtn');
-    var fileInput = qs('jsonFileInput');
-
-    if (backupBtn) {
-      backupBtn.addEventListener('click', function () {
-        var backup = {
-          exportDate: new Date().toISOString(),
-          version: '1.0',
-          courses: coursesData,
-          students: studentsData,
-        };
-        var dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(backup, null, 2));
-        var downloadAnchor = document.createElement('a');
-        downloadAnchor.setAttribute('href', dataStr);
-        downloadAnchor.setAttribute('download', 'CU_Academic_Data_Backup_' + new Date().toISOString().split('T')[0] + '.json');
-        document.body.appendChild(downloadAnchor);
-        downloadAnchor.click();
-        downloadAnchor.remove();
-        showToast('Database exported as JSON', '📥');
-      });
-    }
-
-    if (restoreBtn && fileInput) {
-      restoreBtn.addEventListener('click', function () {
-        fileInput.click();
-      });
-
-      fileInput.addEventListener('change', function (e) {
-        var file = e.target.files[0];
-        if (!file) return;
-
-        var reader = new FileReader();
-        reader.onload = function (evt) {
-          try {
-            var data = JSON.parse(evt.target.result);
-            if (data.courses && db) {
-              db.ref('cvr3_courses').update(data.courses);
-            }
-            if (data.students && db) {
-              db.ref('students').update(data.students);
-            }
-            showToast('Database restored successfully from JSON!', '✓');
-          } catch (err) {
-            console.error(err);
-            showToast('Invalid JSON file format', '❌');
-          }
-        };
-        reader.readAsText(file);
-      });
-    }
   }
 
   // ---- SEARCH BINDINGS ------------------------------------------------------
@@ -1442,7 +1342,6 @@
     initEditCourse();
     initAddStudent();
     initEditStudent();
-    initBackupRestore();
     initSearch();
 
     if (global.LabDDB && global.LabDDB.auth) {

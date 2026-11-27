@@ -139,6 +139,7 @@
     overview: 'paneOverview',
     users: 'paneUsers',
     jobs: 'paneJobs',
+    issues: 'paneIssues',
     ledger: 'paneLedger',
     audit: 'paneAudit',
     settings: 'paneSettings',
@@ -157,6 +158,7 @@
   function loadTab(tab) {
     if (tab === 'users') return loadUsers();
     if (tab === 'jobs') return loadJobs();
+    if (tab === 'issues') return loadIssues();
     if (tab === 'ledger') return loadLedger();
     if (tab === 'audit') return loadAuditLogs();
     if (tab === 'settings') return fillSettings();
@@ -187,6 +189,55 @@
       if (!btn) return;
       switchTab(btn.getAttribute('data-tab'));
     });
+  }
+
+  async function loadIssues(before) {
+    var list = $('issueList');
+    var older = $('olderIssues');
+    var refresh = $('refreshIssues');
+    if (refresh.disabled) return;
+    refresh.disabled = older.disabled = true;
+    if (!before) {
+      list.textContent = 'Loading reports…';
+      older.hidden = true;
+    }
+    try {
+      var result = await api('/api/admin/issues' + (before ? '?before=' + encodeURIComponent(before) : ''));
+      if (!before) list.textContent = result.issues.length ? '' : 'No issues reported yet.';
+      result.issues.forEach(function (issue) {
+        var row = document.createElement('article');
+        row.className = 'reported-issue';
+        row.innerHTML = '<header><strong></strong><span></span></header><p></p><button type="button" class="btn btn-ghost btn-sm"></button>';
+        row.querySelector('strong').textContent = issue.reporter || 'Guest';
+        row.querySelector('span').textContent = [when(issue.createdAt), issue.page].filter(Boolean).join(' · ');
+        row.querySelector('p').textContent = issue.description;
+        var button = row.querySelector('button');
+        function displayStatus() {
+          button.textContent = issue.status === 'resolved' ? 'Resolved · Reopen' : 'Open · Mark resolved';
+        }
+        displayStatus();
+        button.onclick = async function () {
+          button.disabled = true;
+          try {
+            var status = issue.status === 'resolved' ? 'open' : 'resolved';
+            await api('/api/admin/issues', { method: 'POST', body: JSON.stringify({ id: issue.id, status: status }) });
+            issue.status = status;
+            displayStatus();
+          } catch (_) {
+            // api() displays the server error.
+          } finally {
+            button.disabled = false;
+          }
+        };
+        list.appendChild(row);
+      });
+      older.hidden = !result.next;
+      older.onclick = function () { loadIssues(result.next); };
+    } catch (_) {
+      if (!before) list.textContent = 'Reports could not be loaded. Use Refresh to try again.';
+    } finally {
+      refresh.disabled = older.disabled = false;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -791,6 +842,56 @@
     }
   }
 
+  function initCatalogueBackup() {
+    var backup = $('backupDataBtn');
+    var restore = $('restoreDataBtn');
+    var input = $('jsonFileInput');
+    var status = $('backupStatus');
+    var endpoint = '/api/admin/catalogue-backup';
+    backup.onclick = async function () {
+      if (!auth.user) return;
+      var uid = auth.user.uid;
+      backup.disabled = restore.disabled = true;
+      status.textContent = 'Preparing backup…';
+      try {
+        var response = await auth.fetch(endpoint);
+        if (!auth.user || auth.user.uid !== uid) return;
+        var url = URL.createObjectURL(new Blob([JSON.stringify(response.backup, null, 2)], { type: 'application/json' }));
+        var link = document.createElement('a');
+        link.href = url;
+        link.download = 'CU_Academic_Data_Backup_' + response.backup.exportDate.slice(0, 10) + '.json';
+        link.click();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        status.textContent = 'Backup downloaded.';
+      } catch (err) {
+        status.textContent = err.message;
+      } finally {
+        backup.disabled = restore.disabled = false;
+      }
+    };
+    restore.onclick = function () { input.click(); };
+    input.onchange = async function () {
+      var file = input.files[0];
+      input.value = '';
+      if (!file || !auth.user) return;
+      var uid = auth.user.uid;
+      backup.disabled = restore.disabled = true;
+      status.textContent = 'Importing catalogue…';
+      try {
+        var body = await file.text();
+        if (!auth.user || auth.user.uid !== uid) return;
+        var result = await auth.fetch(endpoint, { method: 'POST', body: body });
+        var counts = result.counts;
+        status.textContent = 'Imported ' + counts.courses + (counts.courses === 1 ? ' course and ' : ' courses and ') +
+          counts.students + (counts.students === 1 ? ' student profile.' : ' student profiles.');
+      } catch (err) {
+        status.textContent = err.message;
+      } finally {
+        backup.disabled = restore.disabled = false;
+      }
+    };
+  }
+
   // ---------------------------------------------------------------------------
   // pricing & limits
   // ---------------------------------------------------------------------------
@@ -1211,9 +1312,11 @@
       booted = true;
       initUsers();
       initJobs();
+      $('refreshIssues').onclick = function () { loadIssues(); };
       initLedger();
       initAudit();
       initSettings();
+      initCatalogueBackup();
       initReconcile();
     }
     // Always refresh the overview (the header pill and money position live there),

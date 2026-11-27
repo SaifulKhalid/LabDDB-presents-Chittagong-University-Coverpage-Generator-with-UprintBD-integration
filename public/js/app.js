@@ -13,13 +13,12 @@
   var el = {};
   var elementIds = [
     'appLayout', 'courseSelect', 'assignmentSelect', 'rollNumber', 'rememberRollCheckbox',
-    'studentName', 'submissionDate', 'copies', 'colorMode', 'generateBtn', 'editBtn',
-    'toolEditBtn', 'printBtn', 'pdfBtn', 'otpBtn', 'lookupBadge', 'studentCardPill',
+    'studentName', 'submissionDate', 'generateBtn', 'editBtn',
+    'toolEditBtn', 'printBtn', 'pdfBtn', 'lookupBadge', 'studentCardPill',
     'studentAvatar', 'studentNameVal', 'studentSubVal', 'coverPage', 'previewScale',
     'emptyHint', 'previewContainer', 'bridgeDot', 'bridgeText', 'themeToggleBtn',
     'historyBtn', 'historyCount', 'historyDrawer', 'historyDrawerBackdrop',
     'historyDrawerClose', 'historyList', 'tabEditor', 'tabPreview', 'mobileTabs',
-    'decCopies', 'incCopies', 'colorModeToggle', 'costCalcText', 'costTotalTag',
     'chipToday', 'chipTomorrow', 'zoomOutBtn', 'zoomInBtn', 'zoomLevelBtn',
     'editIndicator', 'mobileReturnEditorBtn'
   ];
@@ -633,35 +632,6 @@
     }
   }
 
-  // ---- Dynamic Print Cost Calculator ----------------------------------------
-  // Prices come from the server (/api/config), never from a constant here: the
-  // admin can change them, and a stale number in the UI would be a quote we then
-  // fail to honour. Page count is 1 for a cover page — the server re-counts the
-  // real PDF and prices that, so this is a preview of the same arithmetic.
-  function updateCostCalculator() {
-    if (!global.Uprint || !global.Uprint.quote) return;
-    var isColor = el.colorMode ? el.colorMode.value === 'color' : false;
-    var q = Uprint.quote({
-      pages: 1,
-      copies: el.copies ? el.copies.value : 1,
-      color: isColor,
-    });
-
-    if (el.costCalcText) {
-      el.costCalcText.textContent =
-        q.pages + ' page × ' + q.copies + ' copy' + (q.copies > 1 ? 'ies' : '') +
-        ' (' + (isColor ? 'Colour' : 'B&W') + ' @ ' + q.unitPrice + '৳)';
-    }
-    if (el.costTotalTag) {
-      el.costTotalTag.textContent = 'Total: ' + q.total + ' ' + q.currency;
-    }
-  }
-
-  // Re-quote when the live prices arrive after first paint.
-  global.onPricingLoaded = function () {
-    updateCostCalculator();
-  };
-
   // ---- Recent OTPs History Drawer ------------------------------------------
   function renderHistoryList() {
     if (global.updateHistoryUI) global.updateHistoryUI();
@@ -750,23 +720,13 @@
     window.print();
   }
 
-  // ---- Get Kiosk OTP Handler ------------------------------------------------
-  // The whole flow (sign-in gate, PDF render, hold, modal, 402 handling) lives in
-  // Uprint.requestPrint. This function only describes *what* to print.
-  function handleOtp() {
+  function printOptions() {
     if (editing) toggleEdit();
-
-    if (el.otpBtn) el.otpBtn.disabled = true;
-    var floatOtp = document.getElementById('floatOtpBtn');
-    if (floatOtp) floatOtp.disabled = true;
-
-    Uprint.requestPrint({
+    return {
       element: el.coverPage,
       filename: pdfFilename(),
-      copies: Math.max(1, parseInt(el.copies ? el.copies.value : 1, 10) || 1),
-      color: el.colorMode ? el.colorMode.value === 'color' : false,
       tool: 'assignment-cover',
-      title: current.assignment ? current.assignment.title || '' : '',
+      title: current.assignment ? current.assignment.assignmentTitle || current.assignment.title || '' : '',
       courseCode: current.course ? current.course.courseCode : 'CU',
       roll: el.rollNumber ? el.rollNumber.value.trim() : '',
       validate: function () {
@@ -774,15 +734,7 @@
         if (el.rollNumber && !el.rollNumber.value.trim()) return 'Enter your roll number first.';
         return null;
       },
-    }).then(function (res) {
-      if (el.otpBtn) el.otpBtn.disabled = false;
-      if (floatOtp) floatOtp.disabled = false;
-      if (res && res.otp) incCoverCounter();
-    }).catch(function (err) {
-      if (el.otpBtn) el.otpBtn.disabled = false;
-      if (floatOtp) floatOtp.disabled = false;
-      console.warn('[app] OTP request finished with error:', err && err.message);
-    });
+    };
   }
 
   // ---- Bridge Health Check --------------------------------------------------
@@ -941,39 +893,7 @@
       });
     }
 
-    // Copies Stepper
-    if (el.decCopies && el.copies) {
-      el.decCopies.addEventListener('click', function () {
-        var val = parseInt(el.copies.value, 10) || 1;
-        if (val > 1) {
-          el.copies.value = val - 1;
-          updateCostCalculator();
-        }
-      });
-    }
-    if (el.incCopies && el.copies) {
-      el.incCopies.addEventListener('click', function () {
-        var val = parseInt(el.copies.value, 10) || 1;
-        if (val < 20) {
-          el.copies.value = val + 1;
-          updateCostCalculator();
-        }
-      });
-    }
-
-    // Colour Mode Toggle
-    if (el.colorModeToggle) {
-      var segBtns = el.colorModeToggle.querySelectorAll('.seg-btn');
-      segBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          segBtns.forEach(function (b) { b.classList.remove('active'); });
-          this.classList.add('active');
-          var mode = this.getAttribute('data-value') || 'mono';
-          if (el.colorMode) el.colorMode.value = mode;
-          updateCostCalculator();
-        });
-      });
-    }
+    Uprint.bindKioskControls(printOptions, incCoverCounter);
 
     // Action Buttons
     if (el.generateBtn) el.generateBtn.addEventListener('click', function () { updatePreview(); fitPreview(); });
@@ -981,14 +901,11 @@
     if (el.toolEditBtn) el.toolEditBtn.addEventListener('click', toggleEdit);
     if (el.pdfBtn) el.pdfBtn.addEventListener('click', handlePdf);
     if (el.printBtn) el.printBtn.addEventListener('click', handleDirectPrint);
-    if (el.otpBtn) el.otpBtn.addEventListener('click', handleOtp);
 
     // Floating Mobile Preview Action Dock
-    var floatOtp = document.getElementById('floatOtpBtn');
     var floatPdf = document.getElementById('floatPdfBtn');
     var floatPrint = document.getElementById('floatPrintBtn');
     var floatEdit = document.getElementById('floatEditBtn');
-    if (floatOtp) floatOtp.addEventListener('click', handleOtp);
     if (floatPdf) floatPdf.addEventListener('click', handlePdf);
     if (floatPrint) floatPrint.addEventListener('click', handleDirectPrint);
     if (floatEdit) floatEdit.addEventListener('click', toggleEdit);
@@ -1068,7 +985,6 @@
     initTheme();
     initMobileTabs();
     bindEvents();
-    updateCostCalculator();
 
     // Instant cache hydration
     var cachedCourses = localStorage.getItem('cvr3_courses_cache');

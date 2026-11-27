@@ -340,7 +340,7 @@
 
     if (!state.user) {
       host.innerHTML =
-        '<button type="button" class="account-chip account-chip--signin" id="accountChipBtn">' +
+        '<button type="button" class="account-chip account-chip--signin" id="accountChipBtn" aria-label="Sign in">' +
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
         'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
         '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>' +
@@ -363,7 +363,7 @@
       : '<span class="account-avatar account-avatar--letter">' + esc(initial) + '</span>';
 
     host.innerHTML =
-      '<button type="button" class="account-chip" id="accountChipBtn" title="' + esc(state.user.email) + '">' +
+      '<button type="button" class="account-chip" id="accountChipBtn" aria-label="Account settings" title="' + esc(state.user.email) + '">' +
       avatar + '<span class="account-chip-label">Account settings</span></button>';
 
     var btn = document.getElementById('accountChipBtn');
@@ -608,7 +608,7 @@
     return m[id.substring(0, 2)] || '';
   }
 
-  function openUprintSettings(continuePrint) {
+  function openUprintSettings(continuePrint, continueLabel) {
     if (!state.user) return openSignInSheet();
     var uid = state.user.uid;
     var overlay = buildSheet('uprintSettingsSheet');
@@ -643,7 +643,7 @@
           ? '<form id="uprintConnectForm">' +
             '<label class="form-label">UPrint email<input class="form-input" name="email" type="email" autocomplete="username" required value="' + esc(account.email || '') + '"></label>' +
             '<label class="form-label">UPrint password<input class="form-input" name="password" type="password" autocomplete="current-password" required></label>' +
-            '<button class="btn-small-action" type="submit">' + (continuePrint ? 'Connect and get kiosk OTP' : connected ? 'Reconnect account' : 'Connect account') + '</button></form>'
+            '<button class="btn btn-primary" type="submit">' + (continuePrint ? esc(continueLabel || 'Connect and get kiosk OTP') : connected ? 'Reconnect account' : 'Connect account') + '</button></form>'
           : '<div class="wallet-actions"><button class="btn-small-action" type="button" id="refreshUprint">Refresh balance</button>' +
             '<button class="btn-small-action" type="button" id="editUprint">Reconnect</button></div>') +
         (connected ? '<button class="btn-small-action danger" type="button" id="disconnectUprint">Disconnect</button>' : '') +
@@ -700,23 +700,27 @@
     var body = overlay.querySelector('[data-role="body"]');
     card.querySelector('[data-role="tag"]').textContent = 'LabDDB profile';
     card.querySelector('[data-role="title"]').textContent = 'Account settings';
+    var owner = state.user.uid;
+    var connectionText = 'Connect your account to print at a campus kiosk.';
 
     function render(jobs, ledgerNote) {
       var savedRoll = getRememberedRoll();
 
       var open = (jobs || []).filter(function (j) {
-        return j.status === 'reserved' || j.status === 'reserving';
+        return !j.direct && (j.status === 'reserved' || j.status === 'reserving');
       });
 
       body.innerHTML =
-        '<button type="button" class="btn-small-action" id="manageUprint">Manage UPrint account</button>' +
+        '<section class="uprint-account-card"><h4>UPrint account</h4>' +
+        '<p id="uprintConnectionText">' + esc(connectionText) + '</p>' +
+        '<button type="button" class="btn btn-primary" id="manageUprint">Manage UPrint account</button></section>' +
 
         '<!-- Student Profile & Default Roll Section -->' +
         '<div class="wallet-section wallet-section--profile">' +
         '<h4>Student Profile &amp; Default Roll</h4>' +
-        '<p class="wallet-hint">Set your Roll Number to automatically load and generate your cover pages with your verified student details. You can still edit the roll at any time to generate covers for others.</p>' +
+        '<p class="wallet-hint">Save your roll to fill in your student details on future covers.</p>' +
         '<div class="saved-roll-form" style="margin-top: 10px; display: flex; gap: 8px; align-items: center;">' +
-        '<input type="text" id="profileSavedRoll" class="form-input" placeholder="e.g. 20702008" inputmode="numeric" autocomplete="off" value="' + esc(savedRoll) + '" style="flex:1;" />' +
+        '<input type="text" id="profileSavedRoll" class="form-input" aria-label="Default roll number" placeholder="e.g. 20702008" inputmode="numeric" autocomplete="off" value="' + esc(savedRoll) + '" style="flex:1;" />' +
         '<button type="button" class="btn-small-action" id="profileSaveRollBtn">Save</button>' +
         '<button type="button" class="btn-small-action danger" id="profileClearRollBtn"' + (savedRoll ? '' : ' style="display:none;"') + '>Clear</button>' +
         '</div>' +
@@ -882,12 +886,20 @@
     }
 
     function load() {
+      authedFetch('/api/uprint/account').then(function (account) {
+        if (!state.user || state.user.uid !== owner || overlay.hidden) return;
+        connectionText = account.connected
+          ? (account.status === 'active' ? 'Connected as ' : 'Reconnect ') + account.email
+          : 'Connect your account to print at a campus kiosk.';
+        var label = body.querySelector('#uprintConnectionText');
+        if (label) label.textContent = connectionText;
+      }).catch(function () {});
       authedFetch('/api/jobs')
         .then(function (data) {
-          render(data.jobs || []);
+          if (!overlay.hidden && state.user && state.user.uid === owner) render(data.jobs || []);
         })
         .catch(function (err) {
-          render([], 'Could not load your recent prints: ' + err.message);
+          if (!overlay.hidden && state.user && state.user.uid === owner) render([], 'Could not load your recent prints: ' + err.message);
         });
     }
 

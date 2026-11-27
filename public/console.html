@@ -16,7 +16,7 @@
 
   <link rel="stylesheet" href="css/styles.css" />
 
-  <!-- Firebase compat: auth only. The console never touches lddb-demo. -->
+  <!-- The console uses Firebase for sign-in and calls the admin API for catalogue data. -->
   <script src="https://www.gstatic.com/firebasejs/9.0.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.0.2/firebase-database-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.0.2/firebase-auth-compat.js"></script>
@@ -63,6 +63,7 @@
       <button type="button" class="console-tab active" data-tab="overview">Overview</button>
       <button type="button" class="console-tab" data-tab="users">Users &amp; Wallets</button>
       <button type="button" class="console-tab" data-tab="jobs">Jobs</button>
+      <button type="button" class="console-tab" data-tab="issues">Reported issues</button>
       <button type="button" class="console-tab" data-tab="ledger">Ledger</button>
       <button type="button" class="console-tab" data-tab="audit">Audit &amp; Tracking (D1/R2)</button>
       <button type="button" class="console-tab" data-tab="settings">Pricing &amp; Limits</button>
@@ -97,6 +98,18 @@
           </div>
           <div class="console-card-body" id="reconcilerHealth">
             <p class="console-muted">Loading…</p>
+          </div>
+        </div>
+        <div class="console-card">
+          <div class="console-card-head"><h2>Catalogue backup</h2></div>
+          <div class="console-card-body">
+            <p class="console-muted console-note">Back up courses and student profiles. Importing adds new records and replaces records with matching keys.</p>
+            <div class="console-head-tools">
+              <button type="button" class="btn btn-primary btn-sm" id="backupDataBtn">Backup JSON</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="restoreDataBtn">Import JSON</button>
+              <input type="file" id="jsonFileInput" accept=".json,application/json" hidden />
+            </div>
+            <p class="console-muted" id="backupStatus" role="status"></p>
           </div>
         </div>
       </div>
@@ -170,6 +183,19 @@
     </section>
 
     <!-- ================= LEDGER ================= -->
+    <section class="console-pane" id="paneIssues">
+      <div class="console-card">
+        <div class="console-card-head">
+          <h2>Reported issues</h2>
+          <button type="button" class="btn btn-ghost btn-sm" id="refreshIssues">Refresh</button>
+        </div>
+        <div class="console-card-body">
+          <div id="issueList" aria-live="polite"></div>
+          <button type="button" class="btn btn-ghost btn-sm" id="olderIssues" hidden>Show older reports</button>
+        </div>
+      </div>
+    </section>
+
     <section class="console-pane" id="paneLedger">
       <div class="console-card">
         <div class="console-card-head">
