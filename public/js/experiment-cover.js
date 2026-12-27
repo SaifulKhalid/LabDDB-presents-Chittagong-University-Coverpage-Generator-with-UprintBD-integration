@@ -462,7 +462,7 @@
     var rollVal = (el.rollNumber && el.rollNumber.value) ? el.rollNumber.value.trim() : (s ? s.studentId : '---');
     var nameVal = (el.studentName && el.studentName.value) ? el.studentName.value.trim() : (s ? s.fullName : '---');
     var sessVal = s ? (s.session || deriveSession(rollVal)) : deriveSession(rollVal);
-    var semVal = (c && c.semesterText) ? c.semesterText : '8th Semester B.Sc Engineering';
+    var semVal = (c && c.semesterText) ? c.semesterText : '';
     var deptVal = (c && c.department) ? c.department : 'Electrical and Electronic Engineering';
 
     var studentHtml =

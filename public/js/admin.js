@@ -113,32 +113,124 @@
   // through the API and no longer writes: editing lives in the LabDDB admin
   // panel, which has the sign-in, the roles and the audit trail for it.
   var EDITOR_URL = 'https://labddb.tech/admin/';
+  var departmentCodesByLabel = {};
+  var departmentNamesByCode = {};
 
-  function writesRetiredError() {
-    var err = new Error('Catalogue editing has moved to the LabDDB admin panel (' + EDITOR_URL + ').');
-    err.retired = true;
-    return err;
+  /**
+   * Saves through the shared catalogue, signed in as the editor. Add and edit
+   * only: removing a course, experiment, assignment or student belongs to the
+   * master admin panel, so nothing here can delete.
+   */
+  function catalogueWrite(path, method, body) {
+    var auth = global.LabDDB && global.LabDDB.auth;
+    var send = auth && auth.fetch;
+    if (!send) {
+      return Promise.reject(new Error('Sign in with an administrator account to save changes.'));
+    }
+    return send.call(auth, path, {
+      method: method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
   }
 
   /**
-   * Stands in for the old Realtime Database handle. Reads fall back to null and
-   * every write rejects with the message above, so a stale button shows a clear
-   * toast instead of silently editing a database nothing reads any more.
+   * The forms carry department names; the API keys on department codes. The
+   * departments list is read once so a code appears even before any course in
+   * that department exists.
    */
-  function retiredDatabase() {
-    function reject() { return Promise.reject(writesRetiredError()); }
-    return {
-      ref: function () {
-        return {
-          on: function () {},
-          once: function () { return Promise.resolve({ val: function () { return null; } }); },
-          set: reject,
-          update: reject,
-          remove: reject,
-          transaction: reject,
+  function departmentCode(label) {
+    var key = String(label || '').trim();
+    if (!key) return '';
+    if (departmentCodesByLabel[key]) return departmentCodesByLabel[key];
+    var keys = Object.keys(coursesData);
+    for (var i = 0; i < keys.length; i += 1) {
+      var c = coursesData[keys[i]];
+      if (c && (c.department === key || c.departmentCode === key)) return c.departmentCode || key;
+    }
+    return key;
+  }
+
+  function loadDepartmentCodes() {
+    var api = global.LabDDB && global.LabDDB.catalogueApi;
+    if (!api || !api.departments) return Promise.resolve();
+    return api.departments().then(function (data) {
+      var list = (data && data.departments) || data || [];
+      list.forEach(function (d) {
+        if (!d) return;
+        if (d.name) departmentCodesByLabel[d.name] = d.code;
+        if (d.code) {
+          departmentCodesByLabel[d.code] = d.code;
+          if (d.name) departmentNamesByCode[d.code] = d.name;
+        }
+      });
+    }).catch(function () {});
+  }
+
+  function facultyPayload(list) {
+    return (list || []).map(function (f) {
+      return { name: f.name, designation: f.designation || '', department_code: departmentCode(f.department) };
+    });
+  }
+
+  function saveFaculty(courseId, list) {
+    if (!courseId || !list || !list.length) return Promise.resolve();
+    return catalogueWrite('/api/admin/academic/courses/' + courseId + '/faculty', 'PUT', {
+      members: facultyPayload(list),
+    });
+  }
+
+  function departmentName(code) {
+    return departmentNamesByCode[code] || departmentCodesByLabel[code] || code || '';
+  }
+
+  /**
+   * The directory is admin-only, so it fills in after sign-in and stays empty for
+   * everyone else. The editor and the metric come from the same read.
+   */
+  function loadStudents() {
+    var grid = qs('studentCatalogGrid');
+    if (grid) grid.innerHTML = '<p class="admin-empty-state">Loading the student directory…</p>';
+    catalogueWrite('/api/admin/academic/students?limit=500', 'GET').then(function (data) {
+      studentsData = {};
+      ((data && data.students) || []).forEach(function (row) {
+        studentsData[row.roll] = {
+          studentId: row.roll,
+          fullName: row.full_name || '',
+          department: departmentName(row.department_code),
+          session: row.session_label || '',
         };
-      },
-    };
+      });
+      updateStudentsMetrics();
+      renderStudentsCatalog();
+      populateStudentSelects();
+    }).catch(function () {
+      studentsData = {};
+      if (grid) {
+        grid.innerHTML = '<p class="admin-empty-state">Sign in as an administrator to see the student directory.</p>';
+      }
+      updateStudentsMetrics();
+      populateStudentSelects();
+    });
+  }
+
+  function courseIdFor(code) {
+    var c = coursesData[code];
+    return (c && c.id) || '';
+  }
+
+  function reloadCatalogue() {
+    var api = global.LabDDB && global.LabDDB.catalogueApi;
+    if (!api) return Promise.resolve();
+    return api.load({ fresh: true }).then(function (data) {
+      coursesData = data.courses || {};
+      updateCoursesMetrics();
+      renderCoursesCatalog();
+      populateCourseSelects();
+      renderGlobalAssignments();
+      if (currentEditCourseKey && coursesData[currentEditCourseKey]) {
+        loadCourseIntoEditForm(currentEditCourseKey);
+      }
+    });
   }
 
   function setStatus(text, up) {
@@ -148,26 +240,14 @@
     if (label) label.textContent = text;
   }
 
-  function showEditorNotice() {
-    var pane = qs('paneViewCourses');
-    if (!pane || qs('catalogueMovedNotice')) return;
-    var notice = document.createElement('div');
-    notice.id = 'catalogueMovedNotice';
-    notice.className = 'helper-badge';
-    notice.style.margin = '0 0 16px';
-    notice.innerHTML = 'This panel is read-only. Courses, experiments, assignments and students are edited in the ' +
-      '<a href="' + EDITOR_URL + '" target="_blank" rel="noopener">LabDDB admin panel</a>.';
-    pane.insertBefore(notice, pane.firstChild);
-  }
-
   function initCatalogue() {
     var api = global.LabDDB && global.LabDDB.catalogueApi;
     if (!api) {
       setStatus('Catalogue API missing', false);
       return;
     }
-    db = retiredDatabase();
-    showEditorNotice();
+    db = null;
+    loadDepartmentCodes();
     setStatus('Shared catalog', true);
 
     api.load({ fresh: true }).then(function (data) {
@@ -194,16 +274,7 @@
       showToast('Could not load the catalogue: ' + err.message, '❌');
     });
 
-    // The student list needs the master admin, so this panel does not list it.
-    studentsData = {};
-    var studentGrid = qs('studentCatalogGrid');
-    if (studentGrid) {
-      studentGrid.innerHTML = '<p class="admin-empty-state">Roll numbers and names are looked up one at a time in the ' +
-        '<a href="' + EDITOR_URL + '" target="_blank" rel="noopener">LabDDB admin panel</a>.</p>';
-    }
-    updateStudentsMetrics();
-    renderStudentsCatalog();
-    populateStudentSelects();
+    loadStudents();
   }
 
   function updateCoursesMetrics() {
@@ -224,7 +295,9 @@
 
   function updateStudentsMetrics() {
     var el = qs('metricTotalStudents');
-    if (el) el.textContent = '—';
+    if (!el) return;
+    var count = Object.keys(studentsData || {}).length;
+    el.textContent = count ? String(count) : '—';
   }
 
   // ---- COURSES TAB ----------------------------------------------------------
@@ -612,19 +685,23 @@
           }
         });
 
-        var payload = {
-          courseCode: code,
-          courseTitle: title,
-          department: dept,
-          courseType: type,
-          semesterText: sem || '8th Semester B.Sc Engineering',
-          facultyMembers: facultyList,
-          experiments: type === 'lab' ? [{ num: '01', title: 'Introductory Experiment' }] : [],
-          updatedAt: Date.now(),
-          updatedBy: getEditorIdentity(),
-        };
-
-        db.ref('cvr3_courses/' + code).set(payload).then(function () {
+        var createdId = '';
+        catalogueWrite('/api/admin/academic/courses', 'POST', {
+          department_code: departmentCode(dept),
+          code: code,
+          title: title,
+          course_type: type === 'theory' ? 'theory' : 'lab',
+          semester_text: sem,
+        }).then(function (res) {
+          createdId = (res && res.course && res.course.id) || '';
+          return saveFaculty(createdId, facultyList);
+        }).then(function () {
+          if (!createdId || type !== 'lab') return null;
+          return catalogueWrite('/api/admin/academic/courses/' + createdId + '/experiments', 'POST', {
+            number_text: '01',
+            title: 'Introductory Experiment',
+          });
+        }).then(reloadCatalogue).then(function () {
           showToast('Course ' + code + ' added successfully!', '✓');
           auditCatalogueAction('COURSE_CREATED', { type: 'course', id: code }, {
             courseCode: code,
@@ -765,17 +842,18 @@
           }
         });
 
-        var updates = {
-          courseTitle: title,
-          department: dept,
-          courseType: type,
-          semesterText: sem,
-          facultyMembers: facultyList,
-          updatedAt: Date.now(),
-          updatedBy: getEditorIdentity(),
-        };
-
-        db.ref('cvr3_courses/' + currentEditCourseKey).update(updates).then(function () {
+        var editId = courseIdFor(currentEditCourseKey);
+        if (!editId) {
+          showToast('Reload the page before editing this course.', '❌');
+          return;
+        }
+        catalogueWrite('/api/admin/academic/courses/' + editId, 'PATCH', {
+          title: title,
+          course_type: type === 'theory' ? 'theory' : 'lab',
+          semester_text: sem,
+        }).then(function () {
+          return saveFaculty(editId, facultyList);
+        }).then(reloadCatalogue).then(function () {
           showToast('Course ' + currentEditCourseKey + ' updated!', '✓');
           auditCatalogueAction('COURSE_UPDATED', { type: 'course', id: currentEditCourseKey }, {
             courseCode: currentEditCourseKey,
@@ -800,14 +878,15 @@
         if (!num || !title) return;
 
         var courseKey = currentEditCourseKey;
-        db.ref('cvr3_courses/' + courseKey + '/experiments').transaction(function (items) {
-          var updated = Object.assign({}, items);
-          var next = Object.keys(updated).reduce(function (max, key) {
-            return /^\d+$/.test(key) ? Math.max(max, Number(key) + 1) : max;
-          }, 0);
-          updated[next] = { num: num, title: title };
-          return updated;
-        }).then(function () {
+        var courseId = courseIdFor(courseKey);
+        if (!courseId) {
+          showToast('Reload the page before adding an experiment.', '❌');
+          return;
+        }
+        catalogueWrite('/api/admin/academic/courses/' + courseId + '/experiments', 'POST', {
+          number_text: num,
+          title: title,
+        }).then(reloadCatalogue).then(function () {
           showToast('Experiment ' + num + ' added!', '✓');
           auditCatalogueAction('EXPERIMENT_CREATED', { type: 'experiment', id: num }, {
             courseCode: courseKey,
@@ -833,15 +912,16 @@
         if (!num || !title) return;
 
         var assignId = 'assign_' + Date.now();
-        var payload = {
-          assignmentNumber: num,
-          assignmentTitle: title,
-          submissionDate: date || '',
-          updatedAt: Date.now(),
-          updatedBy: getEditorIdentity(),
-        };
-
-        db.ref('cvr3_courses/' + currentEditCourseKey + '/assignments/' + assignId).set(payload).then(function () {
+        var assignCourseId = courseIdFor(currentEditCourseKey);
+        if (!assignCourseId) {
+          showToast('Reload the page before adding an assignment.', '❌');
+          return;
+        }
+        catalogueWrite('/api/admin/academic/courses/' + assignCourseId + '/assignments', 'POST', {
+          number: num,
+          title: title,
+          submission_date: date || undefined,
+        }).then(reloadCatalogue).then(function () {
           showToast('Assignment ' + num + ' added!', '✓');
           auditCatalogueAction('ASSIGNMENT_CREATED', { type: 'assignment', id: assignId }, {
             courseCode: currentEditCourseKey,
@@ -880,19 +960,16 @@
         return;
       }
       save.disabled = qs('cancelItemEdit').disabled = true;
-      var updates = isExperiment ? { num: num, title: title } : {
-        assignmentNumber: num, assignmentTitle: title, submissionDate: fields.date.value,
-        updatedAt: Date.now(), updatedBy: getEditorIdentity(),
-      };
       try {
-        var result = await db.ref('cvr3_courses/' + code + '/' + group + '/' + key).transaction(function (item) {
-          if (!item || Object.keys(updates).some(function (field) { return item[field] !== original[field]; })) return;
-          return Object.assign({}, item, updates);
-        });
-        if (!result.committed) {
-          status.textContent = 'This item changed. Reopen it to edit the latest version.';
-          return;
-        }
+        if (!original.id) throw new Error('Reload the page before editing this item.');
+        await catalogueWrite(
+          '/api/admin/academic/' + (isExperiment ? 'experiments' : 'assignments') + '/' + original.id,
+          'PATCH',
+          isExperiment
+            ? { number_text: num, title: title }
+            : { number: num, title: title, submission_date: fields.date.value || null },
+        );
+        await reloadCatalogue();
         auditCatalogueAction(isExperiment ? 'EXPERIMENT_UPDATED' : 'ASSIGNMENT_UPDATED',
           { type: isExperiment ? 'experiment' : 'assignment', id: isExperiment ? num : key },
           { courseCode: code, num: num, title: title });
@@ -1044,16 +1121,12 @@
         return;
       }
 
-      var payload = {
-        studentId: roll,
-        fullName: name,
-        department: dept,
-        session: session || deriveSession(roll),
-        updatedAt: Date.now(),
-        updatedBy: getEditorIdentity(),
-      };
-
-      db.ref('students/' + roll).set(payload).then(function () {
+      catalogueWrite('/api/admin/academic/students', 'POST', {
+        roll: roll,
+        full_name: name,
+        department_code: departmentCode(dept),
+        session_label: session || deriveSession(roll),
+      }).then(function () {
         showToast('Student ' + roll + ' saved!', '✓');
         auditCatalogueAction('STUDENT_CREATED', { type: 'student', id: roll }, {
           roll: roll,
@@ -1151,15 +1224,20 @@
         var dept = qs('editStudentDept').value;
         var session = qs('editStudentSession').value.trim();
 
-        var updates = {
-          fullName: name,
-          department: dept,
-          session: session,
-          updatedAt: Date.now(),
-          updatedBy: getEditorIdentity(),
-        };
-
-        db.ref('students/' + currentEditStudentKey).update(updates).then(function () {
+        var roll = currentEditStudentKey;
+        catalogueWrite('/api/admin/academic/students?q=' + encodeURIComponent(roll), 'GET').then(function (data) {
+          var list = (data && data.students) || [];
+          var found = null;
+          for (var i = 0; i < list.length; i += 1) {
+            if (list[i].roll === roll) { found = list[i]; break; }
+          }
+          if (!found) throw new Error('No student with roll ' + roll + ' was found.');
+          return catalogueWrite('/api/admin/academic/students/' + found.id, 'PATCH', {
+            full_name: name,
+            department_code: departmentCode(dept),
+            session_label: session,
+          });
+        }).then(function () {
           showToast('Student profile updated!', '✓');
           auditCatalogueAction('STUDENT_UPDATED', { type: 'student', id: currentEditStudentKey }, {
             roll: currentEditStudentKey,
@@ -1258,19 +1336,13 @@
   /*
      Two admin surfaces, deliberately separate:
 
-       admin.html   — the coverpage admin. Edits courses, assignments and students
-                      in lddb-demo. Anyone the project admin grants `coverAdmin` to.
+       admin.html   — the coverpage admin. Adds and edits courses, experiments,
+                      assignments and students through the shared catalogue.
        console.html — the project admin. Money, wallets, users. One account only.
 
-     Signing in with Google proves *who* you are against LabDDB-Pro; it says nothing
-     about lddb-demo, which is a different project entirely. So after sign-in we ask
-     our own server for a **custom token** carrying a `coverAdmin` claim (the server
-     is the only party holding the lddb-demo service-account key) and sign the
-     default app in with it. Every existing db.ref().set() below then runs as an
-     authenticated writer, and lddb-demo's rules can stay public-read / auth-write.
-
-     The lock is cosmetic on its own — the rules are what actually stop a write. But
-     an unlocked-looking panel whose every save fails is worse than a clear lock.
+     Every save goes to the LabDDB API with the signed-in identity attached, and the
+     API is what decides: an account without the admin role is refused there, not
+     here. Deleting is not offered at all — that belongs to the master admin panel.
   */
   function lockScreen(title, message, actionLabel, onAction) {
     var host = qs('adminLock');
