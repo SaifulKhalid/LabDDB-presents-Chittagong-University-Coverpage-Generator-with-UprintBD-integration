@@ -1,6 +1,6 @@
 /* =============================================================================
    app.js — Chittagong University Assignment Cover Page Generator
-   100% Real-time synchronization with Firebase Realtime Database.
+   Reads the shared LabDDB course catalogue over the LabDDB API.
    Directly listens to `cvr3_courses` and `students/<roll>`.
    ============================================================================= */
 (function (global) {
@@ -106,28 +106,10 @@
     }
   }
 
-  // ---- Firebase Realtime Database Sync --------------------------------------
+  // ---- Shared catalogue sync (LabDDB API) -----------------------------------
   function initFirebaseRealtime() {
     try {
-      if (typeof firebase === 'undefined') {
-        console.error('[Firebase] SDK not available');
-        return;
-      }
-      if (!firebaseConfig) {
-        console.error('[Firebase] js/labddb-config.js must load before app.js');
-        return;
-      }
-      // labddb-auth.js may have initialised the default app already; either way
-      // the default app is always lddb-demo, so firebase.database() is the
-      // course catalogue exactly as before.
-      if (!firebase.apps.length) {
-        firebase.initializeApp(firebaseConfig);
-      }
-      db = firebase.database();
-
-      // Realtime listener: triggers whenever courses change in Firebase JSON
-      db.ref('cvr3_courses').on('value', function (snapshot) {
-        var val = snapshot.val();
+      LabDDB.catalogueApi.onCourses(function (val) {
         if (val) {
           ingestRealtimeCourses(val);
         } else {
@@ -138,44 +120,31 @@
           }
         }
       }, function (err) {
-        console.error('[Firebase] Realtime cvr3_courses listener error:', err);
+        console.error('[Catalogue] load error:', err);
       });
 
-      // Realtime stats counter listener
       bindLiveCounter();
 
     } catch (e) {
-      console.error('[Firebase] Initialization error:', e);
+      console.error('[Catalogue] Initialization error:', e);
     }
   }
 
   function bindLiveCounter() {
-    if (!db) return;
     var elBadge = document.getElementById('coverpageLiveCount');
     if (!elBadge) return;
-    try {
-      db.ref('cvr3_meta/stats/coverpageCount').on('value', function (snap) {
-        var count = Number(snap.val()) || 0;
-        if (count > 0) {
-          elBadge.textContent = '⚡ ' + count.toLocaleString() + ' covers generated';
-        } else {
-          elBadge.textContent = '⚡ Live CU Synced';
-        }
-      }, function () {
-        elBadge.textContent = '⚡ Live CU Synced';
-      });
-    } catch (_) {
+    LabDDB.catalogueApi.load().then(function () {
+      var count = LabDDB.catalogueApi.coverCount();
+      elBadge.textContent = count > 0
+        ? '⚡ ' + count.toLocaleString() + ' covers generated'
+        : '⚡ Live CU Synced';
+    }).catch(function () {
       elBadge.textContent = '⚡ Live CU Synced';
-    }
+    });
   }
 
   function incCoverCounter() {
-    if (!db) return;
-    try {
-      db.ref('cvr3_meta/stats/coverpageCount').transaction(function (c) {
-        return (Number(c) || 0) + 1;
-      }).catch(function () {});
-    } catch (_) {}
+    LabDDB.catalogueApi.bumpCover();
   }
 
   function ingestRealtimeCourses(val) {
@@ -313,7 +282,7 @@
     }
   }
 
-  // ---- Student Lookup from Firebase Realtime Database ------------------------
+  // ---- Student Lookup from the LabDDB API ------------------------------------
   function deriveSession(id) {
     if (!id || id.length < 2) return '';
     var m = {
@@ -331,24 +300,13 @@
   function lookupStudent(id) {
     if (!id) return Promise.resolve(null);
     if (studentCache[id]) return Promise.resolve(studentCache[id]);
-    if (!db) return Promise.resolve(null);
-
-    return db
-      .ref('students/' + id)
-      .once('value')
-      .then(function (s) {
-        var st = s.val();
-        if (st) {
-          st.studentId = st.studentId || id;
-          if (!st.session) st.session = deriveSession(id);
-          studentCache[id] = st;
-          return st;
-        }
-        return null;
-      })
-      .catch(function () {
-        return null;
-      });
+    return LabDDB.catalogueApi.student(id).then(function (st) {
+      if (!st) return null;
+      st.studentId = st.studentId || id;
+      if (!st.session) st.session = deriveSession(id);
+      studentCache[id] = st;
+      return st;
+    });
   }
 
   function showStudentCard(st) {
@@ -770,7 +728,7 @@
       });
     }
 
-    // Roll number auto-lookup directly from Firebase Realtime Database
+    // Roll number auto-lookup against the shared student directory
     var debounceTimer;
     if (el.rollNumber) {
       el.rollNumber.addEventListener('input', function () {

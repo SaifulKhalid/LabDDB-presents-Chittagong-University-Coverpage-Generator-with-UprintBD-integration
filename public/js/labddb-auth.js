@@ -781,26 +781,22 @@
           if (previewCard) previewCard.style.display = 'none';
           return;
         }
-        if (typeof firebase !== 'undefined' && firebase.database) {
-          try {
-            firebase.database().ref('students/' + roll).once('value').then(function (snap) {
-              var st = snap.val();
-              if (previewCard && previewAvatar && previewName && previewSub) {
-                previewCard.style.display = 'flex';
-                if (st) {
-                  previewAvatar.textContent = (st.fullName || roll).charAt(0).toUpperCase();
-                  previewName.textContent = st.fullName || 'Student';
-                  previewSub.textContent = 'ID: ' + roll + ' · Session: ' + (st.session || deriveStudentSession(roll) || '—') + (st.department ? ' · ' + st.department : '');
-                } else {
-                  previewAvatar.textContent = 'S';
-                  previewName.textContent = 'Custom Student (' + roll + ')';
-                  previewSub.textContent = 'ID: ' + roll + ' · Session: ' + deriveStudentSession(roll);
-                }
-              }
-            }).catch(function () {
-              if (previewCard) previewCard.style.display = 'none';
-            });
-          } catch (_) {}
+        if (global.LabDDB && global.LabDDB.catalogueApi) {
+          global.LabDDB.catalogueApi.student(roll).then(function (st) {
+            if (!previewCard || !previewAvatar || !previewName || !previewSub) return;
+            previewCard.style.display = 'flex';
+            if (st) {
+              previewAvatar.textContent = (st.fullName || roll).charAt(0).toUpperCase();
+              previewName.textContent = st.fullName || 'Student';
+              previewSub.textContent = 'ID: ' + roll + ' · Session: ' + (st.session || deriveStudentSession(roll) || '—') + (st.department ? ' · ' + st.department : '');
+            } else {
+              previewAvatar.textContent = 'S';
+              previewName.textContent = 'Custom Student (' + roll + ')';
+              previewSub.textContent = 'ID: ' + roll + ' · Session: ' + deriveStudentSession(roll);
+            }
+          }).catch(function () {
+            if (previewCard) previewCard.style.display = 'none';
+          });
         }
       }
 
