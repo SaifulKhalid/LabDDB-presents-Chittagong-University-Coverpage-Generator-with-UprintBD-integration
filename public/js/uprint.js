@@ -370,11 +370,14 @@
     function poll() {
       return health()
         .then(function (h) {
-          var ok = h && h.configured && h.configured.kiosk;
+          var configured = h && h.configured;
+          // /api/health reports `configured` as a boolean. Older builds exposed
+          // an object keyed per subsystem, so accept either shape.
+          var ok = configured === true ||
+            (configured && typeof configured === 'object' && configured.kiosk !== false);
           if (ok) return paint('up', 'Kiosk link ready');
-          return paint('down', h && h.missing && h.missing.length
-            ? 'Kiosk link unconfigured'
-            : 'Kiosk link offline');
+          var missing = (h && h.missing) || [];
+          return paint('down', missing.length ? 'Kiosk link unconfigured' : 'Kiosk link offline');
         })
         .catch(function () {
           paint('down', 'Bridge offline');

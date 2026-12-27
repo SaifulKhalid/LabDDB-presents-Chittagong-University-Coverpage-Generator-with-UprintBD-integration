@@ -57,6 +57,42 @@
     } catch (_) {}
   }
 
+  // The v1 site kept its own cover counter in the legacy RTDB. The shared API
+  // counter started at zero, so the footer looked like a brand-new product.
+  // Read the legacy number (public read, CORS-enabled) and add it to the API
+  // count. Cached in localStorage so a slow RTDB never blocks the badge.
+  var LEGACY_COUNT_KEY = 'cvr3_legacy_cover_count';
+  var legacyCount = null;
+
+  function legacyCountUrl() {
+    var cfg = LabDDB.dataConfig;
+    var base = (cfg && cfg.databaseURL) ? cfg.databaseURL : 'https://lddb-demo-default-rtdb.firebaseio.com';
+    return String(base).replace(/\/$/, '') + '/cvr3_meta/stats/coverpageCount.json';
+  }
+
+  function cachedLegacyCount() {
+    if (legacyCount != null) return legacyCount;
+    try {
+      var raw = global.localStorage.getItem(LEGACY_COUNT_KEY);
+      if (raw != null && raw !== '' && !isNaN(Number(raw))) legacyCount = Number(raw);
+    } catch (_) {}
+    return legacyCount;
+  }
+
+  function loadLegacyCount() {
+    var cached = cachedLegacyCount();
+    return fetch(legacyCountUrl(), { headers: { Accept: 'application/json' } })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (v) {
+        if (v != null && !isNaN(Number(v))) {
+          legacyCount = Number(v);
+          try { global.localStorage.setItem(LEGACY_COUNT_KEY, String(legacyCount)); } catch (_) {}
+        }
+        return legacyCount || 0;
+      })
+      .catch(function () { return cached || 0; });
+  }
+
   /**
    * The whole catalogue as { courses, counters }.
    * Memoised for a minute and shared across concurrent callers, so four
@@ -71,10 +107,13 @@
     inflight = getJson('/api/academic/catalogue')
       .then(function (body) {
         var data = { courses: body.courses || {}, counters: body.counters || {} };
-        memo = { at: Date.now(), data: data };
-        writeCache(data.courses);
-        inflight = null;
-        return data;
+        return loadLegacyCount().then(function (legacy) {
+          data.counters.legacy = legacy;
+          memo = { at: Date.now(), data: data };
+          writeCache(data.courses);
+          inflight = null;
+          return data;
+        });
       })
       .catch(function (err) {
         inflight = null;
@@ -98,10 +137,13 @@
       });
   }
 
-  /** The cover-page usage badge: current count, 0 when the API is silent. */
+  /** The cover-page usage badge: API count + the legacy v1 count. */
   function coverCount() {
-    if (memo && memo.data.counters) return Number(memo.data.counters.coverpage) || 0;
-    return 0;
+    var counters = (memo && memo.data && memo.data.counters) || {};
+    var api = Number(counters.coverpage) || 0;
+    var legacy = counters.legacy;
+    if (legacy == null) legacy = cachedLegacyCount();
+    return api + (Number(legacy) || 0);
   }
 
   /** One anonymous usage tick. Fire and forget by design. */

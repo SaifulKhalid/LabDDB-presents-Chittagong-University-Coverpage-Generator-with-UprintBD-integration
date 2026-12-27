@@ -180,7 +180,9 @@
         createdAt: o.createdAt || null,
       };
 
-      if ((o.courseType || 'lab') === 'lab' || exps.length > 0) {
+      // Only courses that actually list experiments can produce this cover.
+      // Empty catalogue shells used to flood the dropdown and get auto-selected.
+      if (exps.length > 0) {
         labList.push(code);
       }
     });
@@ -334,18 +336,12 @@
   }
 
   function deriveSession(roll) {
-    if (!roll || roll.length < 2) return '2023-2024';
-    var prefix = roll.substring(0, 2);
-    var map = {
-      '24': '2023-2024',
-      '23': '2022-2023',
-      '22': '2021-2022',
-      '21': '2020-2021',
-      '20': '2019-2020',
-      '19': '2018-2019',
-      '18': '2017-2018',
-    };
-    return map[prefix] || '2023-2024';
+    if (!roll || roll.length < 2) return '';
+    var year = parseInt(roll.substring(0, 2), 10);
+    if (isNaN(year) || year < 10 || year > 40) return '';
+    // CU roll prefixes are admission years; session is the year before it.
+    var start = 2000 + year - 1;
+    return start + '-' + (start + 1);
   }
 
   function applyStudentData(st) {
@@ -463,14 +459,14 @@
     var nameVal = (el.studentName && el.studentName.value) ? el.studentName.value.trim() : (s ? s.fullName : '---');
     var sessVal = s ? (s.session || deriveSession(rollVal)) : deriveSession(rollVal);
     var semVal = (c && c.semesterText) ? c.semesterText : '';
-    var deptVal = (c && c.department) ? c.department : 'Electrical and Electronic Engineering';
+    var deptVal = (c && c.department) ? c.department : '';
 
     var studentHtml =
       'Name: <strong>' + esc(nameVal || '---') + '</strong><br />' +
       'ID: <strong>' + esc(rollVal || '---') + '</strong><br />' +
-      'Session: ' + esc(sessVal || '2023-2024') + '<br />' +
+      'Session: ' + esc(sessVal || '---') + '<br />' +
       esc(semVal) + '<br />' +
-      esc(formatDeptLabel(deptVal)) + '<br />' +
+      esc(deptVal ? formatDeptLabel(deptVal) : '---') + '<br />' +
       'University of Chittagong';
 
     setField('student', studentHtml);

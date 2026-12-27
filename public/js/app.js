@@ -181,8 +181,11 @@
         createdAt: o.createdAt || null,
       };
 
-      // Populate theory courses or courses containing assignments
-      if (o.courseType === 'theory' || o.assignments) {
+      // Only courses that actually carry assignments are usable here. The old
+      // test (`|| o.assignments`) matched every empty `{}` and filled the
+      // dropdown with hundreds of shells that could not generate anything.
+      var assignmentCount = Object.keys(o.assignments || {}).length;
+      if (assignmentCount > 0) {
         theoryList.push(code);
       }
     });
@@ -285,16 +288,11 @@
   // ---- Student Lookup from the LabDDB API ------------------------------------
   function deriveSession(id) {
     if (!id || id.length < 2) return '';
-    var m = {
-      '24': '2023-2024',
-      '23': '2022-2023',
-      '22': '2021-2022',
-      '21': '2020-2021',
-      '20': '2019-2020',
-      '19': '2018-2019',
-      '18': '2017-2018',
-    };
-    return m[id.substring(0, 2)] || '';
+    var year = parseInt(id.substring(0, 2), 10);
+    if (isNaN(year) || year < 10 || year > 40) return '';
+    // CU roll prefixes are admission years; session is the year before it.
+    var start = 2000 + year - 1;
+    return start + '-' + (start + 1);
   }
 
   function lookupStudent(id) {
@@ -435,7 +433,12 @@
         'University of Chittagong'
       );
     } else {
-      setField('student', 'Name: <strong>---</strong><br/>ID: <strong>---</strong><br/>Dept. of EEE<br/>University of Chittagong');
+      setField(
+        'student',
+        'Name: <strong>---</strong><br/>ID: <strong>---</strong><br/>' +
+        (c && c.department ? esc(formatDeptLabel(c.department)) : '---') +
+        '<br/>University of Chittagong'
+      );
     }
 
     var dateVal = el.submissionDate && el.submissionDate.value

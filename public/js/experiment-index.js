@@ -159,7 +159,8 @@
         createdAt: o.createdAt || null,
       };
 
-      if ((o.courseType || 'lab') === 'lab' || exps.length > 0) {
+      // Only courses with experiments can build an index table.
+      if (exps.length > 0) {
         labList.push(code);
       }
     });
