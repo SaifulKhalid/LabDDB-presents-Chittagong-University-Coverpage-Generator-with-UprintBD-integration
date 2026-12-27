@@ -6,7 +6,6 @@
   'use strict';
 
   // Firebase config lives in js/labddb-config.js — one file for every page.
-  var firebaseConfig = (global.LabDDB && global.LabDDB.dataConfig) || null;
 
   // ---- Cached DOM Element Map -----------------------------------------------
   var el = {};
@@ -28,7 +27,6 @@
     el[id] = document.getElementById(id);
   });
 
-  var db = null;
   var courses = {};
   var labList = [];
   var studentCache = {};
@@ -109,20 +107,6 @@
   // ---- Shared catalogue sync (LabDDB API) -----------------------------------
   function initFirebaseRealtime() {
     try {
-      if (typeof firebase === 'undefined') {
-        console.error('[Firebase] SDK not available');
-        return;
-      }
-      if (!firebaseConfig) {
-        console.error('[Firebase] js/labddb-config.js must load first');
-        return;
-      }
-      if (!firebase.apps.length) {
-        firebase.initializeApp(firebaseConfig);
-      }
-      db = firebase.database();
-
-
       LabDDB.catalogueApi.onCourses(function (val) {
         if (val) {
           ingestRealtimeCourses(val);
