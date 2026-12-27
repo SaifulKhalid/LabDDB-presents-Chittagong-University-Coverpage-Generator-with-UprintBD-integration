@@ -196,10 +196,378 @@
 
     // The student list needs the master admin, so this panel does not list it.
     studentsData = {};
+    var studentGrid = qs('studentCatalogGrid');
+    if (studentGrid) {
+      studentGrid.innerHTML = '<p class="admin-empty-state">Roll numbers and names are looked up one at a time in the ' +
+        '<a href="' + EDITOR_URL + '" target="_blank" rel="noopener">LabDDB admin panel</a>.</p>';
+    }
     updateStudentsMetrics();
     renderStudentsCatalog();
     populateStudentSelects();
   }
+
+  function updateCoursesMetrics() {
+    var keys = Object.keys(coursesData);
+    var labCount = 0;
+    keys.forEach(function (k) {
+      var c = coursesData[k];
+      if ((c.courseType || 'lab') === 'lab' || (c.experiments && c.experiments.length)) {
+        labCount++;
+      }
+    });
+
+    var totalEl = qs('metricTotalCourses');
+    var labEl = qs('metricTotalLabs');
+    if (totalEl) totalEl.textContent = keys.length;
+    if (labEl) labEl.textContent = labCount;
+  }
+
+  function updateStudentsMetrics() {
+    var el = qs('metricTotalStudents');
+    if (el) el.textContent = '—';
+  }
+
+  // ---- COURSES TAB ----------------------------------------------------------
+  function renderCoursesCatalog(filterQuery) {
+    var container = qs('courseCatalogGrid');
+    if (!container) return;
+
+    var keys = Object.keys(coursesData);
+    if (!keys.length) {
+      container.innerHTML = '<div class="admin-empty-state"><p>No courses registered yet. Click "Add Course" to create one.</p></div>';
+      return;
+    }
+
+    var q = (filterQuery || '').toLowerCase().trim();
+    var filtered = keys.filter(function (k) {
+      var c = coursesData[k];
+      var code = (c.courseCode || k).toLowerCase();
+      var title = (c.courseTitle || '').toLowerCase();
+      var dept = (c.department || '').toLowerCase();
+      return !q || code.includes(q) || title.includes(q) || dept.includes(q);
+    });
+
+    if (!filtered.length) {
+      container.innerHTML = '<div class="admin-empty-state"><p>No courses matching "' + esc(filterQuery) + '".</p></div>';
+      return;
+    }
+
+    filtered.sort();
+    var html = '';
+    filtered.forEach(function (k) {
+      var c = coursesData[k];
+      var code = c.courseCode || k;
+      var title = c.courseTitle || 'Untitled Course';
+      var dept = c.department || 'EEE';
+      var isLab = (c.courseType || 'lab') === 'lab';
+      var faculty = Array.isArray(c.facultyMembers) ? c.facultyMembers : (c.teacher ? [c.teacher] : []);
+      var exps = Array.isArray(c.experiments) ? c.experiments : [];
+      var assignments = c.assignments ? Object.keys(c.assignments) : [];
+
+      html +=
+        '<div class="catalog-item-card" data-course-code="' + esc(code) + '">' +
+        '  <div>' +
+        '    <div class="item-card-top">' +
+        '      <span class="item-code-badge">' + esc(code) + '</span>' +
+        '      <span class="item-type-badge ' + (isLab ? 'lab' : 'theory') + '">' + (isLab ? 'Lab Course' : 'Theory Course') + '</span>' +
+        '    </div>' +
+        '    <h3 class="item-card-title">' + esc(title) + '</h3>' +
+        '    <div class="item-card-meta">' +
+        '      <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px; margin-right:3px;"><path d="M3 21h18"></path><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"></path></svg>' + esc(dept) + '</span>' +
+        '      <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px; margin-right:3px;"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>' + faculty.length + ' Faculty</span>' +
+        (isLab
+          ? '      <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px; margin-right:3px;"><path d="M10 2v7.31"></path><path d="M14 9.3V2"></path><path d="M8.5 2h7"></path><path d="M14 9.3a6.5 6.5 0 1 1-4 0"></path><path d="M5.52 16h12.96"></path></svg>' + exps.length + ' Exp' + (exps.length === 1 ? '' : 's') + '</span>'
+          : '      <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px; margin-right:3px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>' + assignments.length + ' Assignment' + (assignments.length === 1 ? '' : 's') + '</span>') +
+        '    </div>' +
+        '  </div>' +
+        '  <div class="item-card-actions">' +
+        '    <button type="button" class="btn-small-action edit-course-trigger" data-code="' + esc(code) + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>Edit</button>' +
+        '  </div>' +
+        '</div>';
+    });
+
+    container.innerHTML = html;
+
+    // Attach card actions
+    container.querySelectorAll('.edit-course-trigger').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var code = this.getAttribute('data-code');
+        openCourseEditor(code);
+      });
+    });
+
+  }
+
+  // Official Chittagong University Faculties & 48 Departments
+  var CU_FACULTIES = [
+    {
+      faculty: 'Faculty of Engineering',
+      departments: [
+        'Electrical and Electronic Engineering',
+        'Computer Science & Engineering',
+      ],
+    },
+    {
+      faculty: 'Faculty of Science',
+      departments: [
+        'Physics',
+        'Chemistry',
+        'Mathematics',
+        'Statistics',
+        'Applied Chemistry and Chemical Engineering',
+        'Forestry and Environmental Sciences',
+        'Jamal Nazrul Islam Center for Advanced Research (JNICAR)',
+      ],
+    },
+    {
+      faculty: 'Faculty of Arts and Humanities',
+      departments: [
+        'Bangla',
+        'English',
+        'History',
+        'Philosophy',
+        'Islamic History and Culture',
+        'Arabic',
+        'Islamic Studies',
+        'Dramatics',
+        'Institute of Modern Languages',
+        'Institute of Fine Arts',
+        'Persian Language & Literature',
+        'Pali',
+        'Sanskrit',
+        'Music',
+        'Bangladesh Studies',
+      ],
+    },
+    {
+      faculty: 'Faculty of Business Administration',
+      departments: [
+        'Accounting',
+        'Management',
+        'Finance',
+        'Marketing',
+        'Human Resource Management',
+        'Banking and Insurance',
+        'Chittagong University Center for Business Administration',
+        'Bureau of Business Research',
+      ],
+    },
+    {
+      faculty: 'Faculty of Social Sciences',
+      departments: [
+        'Economics',
+        'Political Science',
+        'Sociology',
+        'Public Administration',
+        'Anthropology',
+        'International Relations',
+        'Communication and Journalism',
+        'Criminology and Police Science',
+        'Development Studies',
+        'Social Science Research Center',
+      ],
+    },
+    {
+      faculty: 'Faculty of Biological Sciences',
+      departments: [
+        'Zoology',
+        'Botany',
+        'Geography and Environmental Studies',
+        'Biochemistry and Molecular Biology',
+        'Microbiology',
+        'Soil Science',
+        'Genetic Engineering and Biotechnology',
+        'Psychology',
+        'Pharmacy',
+      ],
+    },
+    {
+      faculty: 'Faculty of Law',
+      departments: [
+        'Law',
+      ],
+    },
+    {
+      faculty: 'Faculty of Education',
+      departments: [
+        'Physical Education and Sports Science',
+        'Institute of Education and Research',
+      ],
+    },
+    {
+      faculty: 'Faculty of Marine Sciences and Fisheries',
+      departments: [
+        'Marine Sciences',
+        'Oceanography',
+        'Fisheries',
+      ],
+    },
+    {
+      faculty: 'Faculty of Medicine',
+      departments: [
+        'Paediatrics',
+        'Community Ophthalmology',
+      ],
+    },
+  ];
+
+  var CU_DESIGNATIONS = [
+    'Professor',
+    'Associate Professor',
+    'Assistant Professor',
+    'Lecturer',
+    'Professor & Chairman',
+    'Professor & Head',
+    'Associate Professor & Head',
+    'Assistant Professor & Head',
+    'Adjunct Faculty',
+  ];
+
+  function normalizeDepartment(d) {
+    if (!d) return '';
+    var lower = d.toLowerCase().replace(/^dept\.\s*of\s*/i, '').replace(/^department\s*of\s*/i, '').trim();
+    if (lower === 'eee') return 'Electrical and Electronic Engineering';
+    if (lower === 'cse') return 'Computer Science & Engineering';
+    return d.trim();
+  }
+
+  function buildDepartmentOptionsHtml(selectedVal) {
+    var sVal = (selectedVal || '').trim();
+    var norm = normalizeDepartment(sVal);
+    var isMatched = false;
+    var html = '';
+
+    CU_FACULTIES.forEach(function (g) {
+      html += '<optgroup label="' + esc(g.faculty) + '">';
+      g.departments.forEach(function (d) {
+        var isSelected = false;
+        if (!isMatched && (d.toLowerCase() === norm.toLowerCase() || d.toLowerCase() === sVal.toLowerCase())) {
+          isSelected = true;
+          isMatched = true;
+        }
+        html += '<option value="' + esc(d) + '"' + (isSelected ? ' selected' : '') + '>' + esc(d) + '</option>';
+      });
+      html += '</optgroup>';
+    });
+
+    var isOther = Boolean(sVal && !isMatched);
+    html += '<option value="__OTHER__"' + (isOther ? ' selected' : '') + '>Other / Custom Department…</option>';
+    return { html: html, isOther: isOther, customVal: isOther ? sVal : '' };
+  }
+
+  function buildDesignationOptionsHtml(selectedVal) {
+    var sVal = (selectedVal || '').trim();
+    var isMatched = false;
+    var html = '';
+
+    CU_DESIGNATIONS.forEach(function (desig) {
+      var isSelected = false;
+      if (!isMatched && desig.toLowerCase() === sVal.toLowerCase()) {
+        isSelected = true;
+        isMatched = true;
+      }
+      html += '<option value="' + esc(desig) + '"' + (isSelected ? ' selected' : '') + '>' + esc(desig) + '</option>';
+    });
+
+    var isOther = Boolean(sVal && !isMatched);
+    html += '<option value="__OTHER__"' + (isOther ? ' selected' : '') + '>Other / Custom Designation…</option>';
+    return { html: html, isOther: isOther, customVal: isOther ? sVal : '' };
+  }
+
+  function populateAllDepartmentSelects() {
+    ['addCourseDept', 'editCourseDept', 'addStudentDept', 'editStudentDept'].forEach(function (id) {
+      var sel = qs(id);
+      if (!sel) return;
+      var curVal = sel.value;
+      var optInfo = buildDepartmentOptionsHtml(curVal || 'Electrical and Electronic Engineering');
+      sel.innerHTML = optInfo.html;
+    });
+  }
+
+  // Dynamic Faculty Row Helper
+  function createFacultyRow(fData) {
+    var f = fData || {};
+    var row = document.createElement('div');
+    row.className = 'faculty-form-row';
+
+    var desigVal = f.designation || f.title || 'Professor';
+    var deptVal = f.department || 'Electrical and Electronic Engineering';
+
+    var desigInfo = buildDesignationOptionsHtml(desigVal);
+    var deptInfo = buildDepartmentOptionsHtml(deptVal);
+
+    row.innerHTML =
+      '<div class="fm-field-col">' +
+        '<input type="text" class="form-input fm-name" placeholder="Faculty Name (e.g. Dr. Md. Rahman)" value="' + esc(f.name || '') + '" />' +
+      '</div>' +
+      '<div class="fm-field-col">' +
+        '<select class="form-input fm-desig-select">' + desigInfo.html + '</select>' +
+        '<input type="text" class="form-input fm-desig-custom" placeholder="Type designation" value="' + esc(desigInfo.customVal) + '" style="margin-top:6px; display:' + (desigInfo.isOther ? 'block' : 'none') + ';" />' +
+      '</div>' +
+      '<div class="fm-field-col">' +
+        '<select class="form-input fm-dept-select">' + deptInfo.html + '</select>' +
+        '<input type="text" class="form-input fm-dept-custom" placeholder="Type dept (e.g. Dept. of ME)" value="' + esc(deptInfo.customVal) + '" style="margin-top:6px; display:' + (deptInfo.isOther ? 'block' : 'none') + ';" />' +
+      '</div>';
+
+    var desigSelect = row.querySelector('.fm-desig-select');
+    var desigCustom = row.querySelector('.fm-desig-custom');
+    var deptSelect = row.querySelector('.fm-dept-select');
+    var deptCustom = row.querySelector('.fm-dept-custom');
+
+    desigSelect.addEventListener('change', function () {
+      if (this.value === '__OTHER__') {
+        desigCustom.style.display = 'block';
+        desigCustom.focus();
+      } else {
+        desigCustom.style.display = 'none';
+      }
+    });
+
+    deptSelect.addEventListener('change', function () {
+      if (this.value === '__OTHER__') {
+        deptCustom.style.display = 'block';
+        deptCustom.focus();
+      } else {
+        deptCustom.style.display = 'none';
+      }
+    });
+
+    return row;
+  }
+
+  function getFacultyFromRow(r) {
+    var name = (r.querySelector('.fm-name') ? r.querySelector('.fm-name').value : '').trim();
+    var desigSelect = r.querySelector('.fm-desig-select');
+    var desigCustom = r.querySelector('.fm-desig-custom');
+    var desig = '';
+    if (desigSelect) {
+      desig = desigSelect.value === '__OTHER__' ? (desigCustom ? desigCustom.value.trim() : '') : desigSelect.value.trim();
+    }
+    if (!desig) desig = 'Faculty Member';
+
+    var deptSelect = r.querySelector('.fm-dept-select');
+    var deptCustom = r.querySelector('.fm-dept-custom');
+    var fDept = '';
+    if (deptSelect) {
+      fDept = deptSelect.value === '__OTHER__' ? (deptCustom ? deptCustom.value.trim() : '') : deptSelect.value.trim();
+    }
+    if (!fDept) fDept = 'Electrical and Electronic Engineering';
+
+    return { name: name, designation: desig, department: fDept };
+  }
+
+  function auditCatalogueAction(action, entity, metadata) {
+    var auth = global.LabDDB && global.LabDDB.auth;
+    if (auth && auth.logActivity) {
+      auth.logActivity(action, entity, metadata);
+    }
+  }
+
+  function getEditorIdentity() {
+    var auth = global.LabDDB && global.LabDDB.auth;
+    return (auth && auth.user && (auth.user.email || auth.user.uid)) || 'authenticated-student';
+  }
+
 
   // ---- ADD COURSE -----------------------------------------------------------
   function initAddCourse() {
